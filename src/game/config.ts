@@ -1,16 +1,3 @@
-/**
- * Game Configuration
- * 
- * Changes:
- * - Initial setup: Basic game configuration
- * - Updated resolution to 1280x720 for better laptop compatibility
- * - Added transparent background for sprites
- * - Fixed sprite transparency and pixel art rendering
- * - Added error handling for asset loading
- * - Fixed game initialization
- * - Fixed asset loading paths
- * - Added base URL for assets
- */
 import Phaser from 'phaser';
 import { Level1Scene } from './scenes/Level1Scene';
 import { GameOverScene } from './scenes/GameOverScene';
@@ -26,10 +13,6 @@ export const gameConfig: Phaser.Types.Core.GameConfig = {
     autoCenter: Phaser.Scale.CENTER_BOTH,
     width: 1280,
     height: 720,
-    min: {
-      width: 1024,
-      height: 576
-    },
     max: {
       width: 1920,
       height: 1080
@@ -38,7 +21,7 @@ export const gameConfig: Phaser.Types.Core.GameConfig = {
   physics: {
     default: 'arcade',
     arcade: {
-      gravity: { y: 0 },
+      gravity: { x: 0, y: 0 },
       debug: false
     }
   },
@@ -47,7 +30,7 @@ export const gameConfig: Phaser.Types.Core.GameConfig = {
   },
   scene: [Level1Scene, GameOverScene],
   loader: {
-    baseURL: window.location.origin,
+    baseURL: document.baseURI,
     maxParallelDownloads: 32,
     crossOrigin: 'anonymous'
   },

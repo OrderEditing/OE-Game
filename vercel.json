@@ -1,0 +1,22 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "trailingSlash": false,
+  "redirects": [
+    { "source": "/", "destination": "/promotions/game", "permanent": false }
+  ],
+  "rewrites": [
+    { "source": "/promotions/game", "destination": "/index.html" },
+    { "source": "/promotions/game/:page(play|tutorial|leaderboard)", "destination": "/index.html" },
+    { "source": "/promotions/game/intro.html", "destination": "/intro.html" },
+    { "source": "/promotions/game/assets/:path*", "destination": "/assets/:path*" },
+    { "source": "/promotions/game/game/:path*", "destination": "/game/:path*" },
+    { "source": "/promotions/game/api/leaderboard", "destination": "/api/leaderboard" }
+  ],
+  "headers": [
+    {
+      "source": "/promotions/game/assets/:path*",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+    }
+  ]
+}

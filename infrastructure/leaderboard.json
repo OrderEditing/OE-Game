@@ -1,0 +1,32 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Resources": {
+    "Scores": {
+      "Type": "AWS::DynamoDB::Table",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+          { "AttributeName": "id", "AttributeType": "S" },
+          { "AttributeName": "board", "AttributeType": "S" },
+          { "AttributeName": "score", "AttributeType": "N" }
+        ],
+        "KeySchema": [{ "AttributeName": "id", "KeyType": "HASH" }],
+        "GlobalSecondaryIndexes": [{
+          "IndexName": "byScore",
+          "KeySchema": [
+            { "AttributeName": "board", "KeyType": "HASH" },
+            { "AttributeName": "score", "KeyType": "RANGE" }
+          ],
+          "Projection": { "ProjectionType": "INCLUDE", "NonKeyAttributes": ["nickname"] }
+        }],
+        "TimeToLiveSpecification": { "AttributeName": "expiresAt", "Enabled": true }
+      }
+    }
+  },
+  "Outputs": {
+    "TableName": { "Value": { "Ref": "Scores" } },
+    "TableArn": { "Value": { "Fn::GetAtt": ["Scores", "Arn"] } }
+  }
+}
