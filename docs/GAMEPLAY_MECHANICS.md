@@ -28,16 +28,14 @@
 - Player moves in four directions using arrow keys (↑, ↓, ←, →)
 - Character animations change based on direction and movement state
 - Player is constrained to the screen boundaries
-- Collision detection prevents walking through stations
 - Cannot walk onto the conveyor belt (blocked by collision detection)
 - Can carry up to 3 different types of edits simultaneously
-- Player movement speed is set to 4 (reduced from the original 8 for better control)
+- Movement uses 480 pixels per second on each active axis.
 
 ### Player Character
 
 - Has distinctive animations for idle and movement in all four directions
 - Applies edits to orders when standing near them and pressing spacebar
-- Previous position tracking prevents both sliding and walking through stations
 - Animation frame rate is 8 frames per second (125ms per frame)
 - Character sprite has 6 frames for each animation sequence
 
@@ -62,13 +60,9 @@
 ### Conveyor Belt
 
 - Moves from left to right across the screen
-- Speed increases gradually over time, up to a maximum
+- The belt and orders move together at 30 pixels per second.
 - Orders appear on the left side and exit on the right
 - Player must apply edits before orders reach the right edge
-- Contains directional arrows showing the flow of orders
-- Initial conveyor speed is 0.5 (reduced from 2 for a gentler start)
-- Maximum conveyor speed is 3 (reduced from 4 to maintain playability)
-- Conveyor exerts a pushing force on the player, pushing them towards the right
 
 ## Game Elements
 
@@ -195,20 +189,7 @@
 
 ### Difficulty Scaling
 
-The game difficulty increases in 5 stages based on time played:
-
-1. **Stage 0 (Initial)**: Mostly simple 1-2 edit orders (30% chance of 1 edit)
-2. **Stage 1 (1 min)**: Slightly harder distribution
-3. **Stage 2 (2 min)**: More 3+ edit orders appear
-4. **Stage 3 (3 min)**: Fewer simple orders, more complex ones
-5. **Stage 4 (4 min)**: Mostly complex orders
-6. **Stage 5 (5 min)**: Very challenging distribution (30% chance of 6 edits)
-
-As time progresses:
-- Conveyor belt speed gradually increases up to a maximum value (from 0.5 to 3)
-- Time between new orders decreases (starting at 5000ms and decreasing to 1500ms minimum)
-- Orders move faster across the screen (orderSpeedMultiplier increases from 1.0 to 2.0)
-- Each station unlock increases game difficulty slightly
+The number of unlocked stations controls how many edits an order can require. The game checks for room every five seconds. When a box blocks the entrance, only one retry can be pending at a time.
 
 ### Lives System
 - Player starts with 3 lives, displayed as hearts in the top left corner
@@ -637,122 +618,11 @@ private completeOrder(order: Order) {
 }
 ```
 
-### Player-Station Collision Detection
+### Movement and animation
 
-```typescript
-// Track previous position before any movement occurs
-const prevX = this.player.x;
-const prevY = this.player.y;
+[Motion helpers](../src/game/motion.ts) convert elapsed time to movement and limit a single step to 50 ms after a stall. Phaser targets 60 frames per second. The player checks nearby orders and stations only when an edit is requested. The power switch still responds when the player walks onto it.
 
-// Allow player movement with arrow keys...
-
-// Create precise player bounds for collision detection
-const playerBounds = new Phaser.Geom.Rectangle(
-  this.player.x - 14,
-  this.player.y - 14,
-  28,
-  28
-);
-
-// Check for station collisions
-for (const station of this.stations) {
-  if (station && station.isUnlocked && station.bounds) {
-    const stationBounds = new Phaser.Geom.Rectangle(
-      station.bounds.x, station.bounds.y, 
-      station.bounds.width, station.bounds.height
-    );
-    
-    // Expand station bounds slightly for more reliable collision detection
-    stationBounds.width += 4;
-    stationBounds.height += 4;
-    stationBounds.x -= 2;
-    stationBounds.y -= 2;
-    
-    if (Phaser.Geom.Rectangle.Overlaps(playerBounds, stationBounds)) {
-      // Collision detected - restore previous position
-      collision = true;
-      break;
-    }
-  }
-}
-
-// If collision occurred, restore previous position
-if (collision) {
-  this.player.x = prevX;
-  this.player.y = prevY;
-}
-```
-
-### Player Animation System
-
-```typescript
-// The updatePlayerAnimation method handles animation frames
-private updatePlayerAnimation(time: number) {
-  // Animation rate: 8 frames per second = 125ms per frame
-  const frameDelay = 125; 
-  
-  if (time - this.lastFrameTime > frameDelay) {
-    // Advance to next frame (looping from 6 back to 1)
-    this.currentFrame = this.currentFrame >= 6 ? 1 : this.currentFrame + 1;
-    this.lastFrameTime = time;
-    
-    // Update the texture with the new frame
-    this.setPlayerDirectionTexture(this.lastDirection, this.lastMoving);
-  }
-}
-```
-
-### Power-Up System Implementation
-
-```typescript
-private updatePowerUp(delta: number) {
-  if (this.powerUpActive) {
-    // Decrement timer
-    this.powerUpTimer -= delta;
-    
-    // Update countdown text
-    const secondsLeft = Math.ceil(this.powerUpTimer / 1000);
-    this.powerUpCountdownText.setText(`${secondsLeft}s`);
-    
-    // Check if power-up has expired
-    if (this.powerUpTimer <= 0) {
-      this.deactivatePowerUp();
-    }
-    
-    // Auto-complete any existing orders that were created before power-up
-    for (const order of this.orders) {
-      if (!order.isComplete && !order.createdDuringPowerUp) {
-        // Auto-complete logic...
-      }
-    }
-  }
-}
-```
-
-### Progressive Difficulty System
-
-```typescript
-// When unlocking a new station
-private unlockNextStation() {
-  // Increase game difficulty slightly
-  this.orderSpeedMultiplier = Math.min(
-    this.maxOrderSpeedMultiplier,
-    this.orderSpeedMultiplier + 0.15
-  );
-  this.conveyorSpeed = Math.min(
-    this.maxConveyorSpeed,
-    this.conveyorSpeed + 0.25
-  );
-  this.nextOrderDelay = Math.max(1500, this.nextOrderDelay - 250);
-}
-
-// In the update method
-// Move orders based on their speed multiplier
-order.x += 0.5 * this.orderSpeedMultiplier;
-
-// Conveyor belt pushes the player with increasing force
-this.player.x += this.conveyorSpeed;
-```
+[Level1Scene](../src/game/scenes/Level1Scene.ts) keeps a single pulse on the first carried edit. Completed boxes stop their pulse on removal. The power-up label rotates as a group with fixed shadows. Only orders created during the power-up are automatically completed.
 
 ### Station Tracker System
 

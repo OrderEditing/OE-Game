@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { frameLimit } from './motion';
 import { Level1Scene } from './scenes/Level1Scene';
 import { GameOverScene } from './scenes/GameOverScene';
 
@@ -18,13 +19,8 @@ export const gameConfig: Phaser.Types.Core.GameConfig = {
       height: 1080
     }
   },
-  physics: {
-    default: 'arcade',
-    arcade: {
-      gravity: { x: 0, y: 0 },
-      debug: false
-    }
-  },
+  // Phaser discards the remainder after each draw. Allow 0.1ms of browser timestamp rounding.
+  fps: { target: frameLimit, limit: 1000 / (1000 / frameLimit - 0.1), smoothStep: false },
   audio: {
     noAudio: true
   },
