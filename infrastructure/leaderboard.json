@@ -1,5 +1,15 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
+  "Parameters": {
+    "Environment": {
+      "Type": "String",
+      "AllowedValues": [
+        "preview",
+        "production"
+      ],
+      "Description": "Vercel environment allowed to access this stack"
+    }
+  },
   "Resources": {
     "Scores": {
       "Type": "AWS::DynamoDB::Table",
@@ -8,25 +18,136 @@
       "Properties": {
         "BillingMode": "PAY_PER_REQUEST",
         "AttributeDefinitions": [
-          { "AttributeName": "id", "AttributeType": "S" },
-          { "AttributeName": "board", "AttributeType": "S" },
-          { "AttributeName": "score", "AttributeType": "N" }
+          {
+            "AttributeName": "id",
+            "AttributeType": "S"
+          },
+          {
+            "AttributeName": "board",
+            "AttributeType": "S"
+          },
+          {
+            "AttributeName": "score",
+            "AttributeType": "N"
+          }
         ],
-        "KeySchema": [{ "AttributeName": "id", "KeyType": "HASH" }],
-        "GlobalSecondaryIndexes": [{
-          "IndexName": "byScore",
-          "KeySchema": [
-            { "AttributeName": "board", "KeyType": "HASH" },
-            { "AttributeName": "score", "KeyType": "RANGE" }
-          ],
-          "Projection": { "ProjectionType": "INCLUDE", "NonKeyAttributes": ["nickname"] }
-        }],
-        "TimeToLiveSpecification": { "AttributeName": "expiresAt", "Enabled": true }
+        "KeySchema": [
+          {
+            "AttributeName": "id",
+            "KeyType": "HASH"
+          }
+        ],
+        "GlobalSecondaryIndexes": [
+          {
+            "IndexName": "byScore",
+            "KeySchema": [
+              {
+                "AttributeName": "board",
+                "KeyType": "HASH"
+              },
+              {
+                "AttributeName": "score",
+                "KeyType": "RANGE"
+              }
+            ],
+            "Projection": {
+              "ProjectionType": "INCLUDE",
+              "NonKeyAttributes": [
+                "nickname"
+              ]
+            }
+          }
+        ],
+        "TimeToLiveSpecification": {
+          "AttributeName": "expiresAt",
+          "Enabled": true
+        }
+      }
+    },
+    "GameRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "Description": {
+          "Fn::Sub": "OE Game leaderboard for ${Environment} only"
+        },
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Federated": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/oidc.vercel.com/via-glamour"
+                }
+              },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "oidc.vercel.com/via-glamour:aud": "https://vercel.com/via-glamour",
+                  "oidc.vercel.com/via-glamour:sub": {
+                    "Fn::Sub": "owner:via-glamour:project:oe-game:environment:${Environment}"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "GameLeaderboard",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "dynamodb:UpdateItem",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "Scores",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "dynamodb:Query",
+                  "Resource": {
+                    "Fn::Sub": "${Scores.Arn}/index/byScore"
+                  }
+                }
+              ]
+            }
+          }
+        ]
       }
     }
   },
   "Outputs": {
-    "TableName": { "Value": { "Ref": "Scores" } },
-    "TableArn": { "Value": { "Fn::GetAtt": ["Scores", "Arn"] } }
+    "TableName": {
+      "Value": {
+        "Ref": "Scores"
+      }
+    },
+    "TableArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Scores",
+          "Arn"
+        ]
+      }
+    },
+    "RoleArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "GameRole",
+          "Arn"
+        ]
+      }
+    },
+    "Region": {
+      "Value": {
+        "Ref": "AWS::Region"
+      }
+    }
   }
 }
