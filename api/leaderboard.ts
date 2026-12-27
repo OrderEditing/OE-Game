@@ -49,7 +49,7 @@ async function handle(request: Request) {
   try {
     await db.send(new UpdateItemCommand({
       TableName,
-      Key: { id: { S: 'rate:' + bucket } },
+      Key: { pk: { S: 'RATE#' + bucket }, sk: { S: 'ATTEMPTS' } },
       UpdateExpression: 'SET expiresAt = :ttl ADD attempts :one',
       ConditionExpression: 'attribute_not_exists(attempts) OR attempts < :limit',
       ExpressionAttributeValues: {
@@ -65,7 +65,7 @@ async function handle(request: Request) {
   try {
     await db.send(new UpdateItemCommand({
       TableName,
-      Key: { id: { S: 'player:' + playerId } },
+      Key: { pk: { S: 'PLAYER#' + playerId }, sk: { S: 'BEST' } },
       UpdateExpression: 'SET board = :board, nickname = :nickname, score = :score',
       ConditionExpression: 'attribute_not_exists(score) OR score < :score',
       ReturnValuesOnConditionCheckFailure: 'ALL_OLD',

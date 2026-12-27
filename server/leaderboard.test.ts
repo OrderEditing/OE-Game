@@ -24,7 +24,7 @@ function submit(body: unknown, contentType = 'application/json') {
 
 test('GET uses a descending index query and returns only public fields', async t => {
   const send = t.mock.method(DynamoDBClient.prototype, 'send', async () => ({
-    Items: [{ id: { S: 'hidden' }, nickname: { S: 'Rocket' }, score: { N: '55' } }],
+    Items: [{ pk: { S: 'hidden' }, sk: { S: 'BEST' }, nickname: { S: 'Rocket' }, score: { N: '55' } }],
   }));
   const response = await leaderboard.fetch(new Request(url));
   const [query] = send.mock.calls[0].arguments;
@@ -53,16 +53,17 @@ test('admit one attempt then conditionally update one player, without retaining 
   assert.deepEqual(await (await submit(valid)).json(), { score: 55 });
   const [rate, best] = send.mock.calls.map(call => call.arguments[0]);
   assert.ok(rate instanceof UpdateItemCommand && best instanceof UpdateItemCommand);
-  assert.match(rate.input.Key?.id.S ?? '', /^rate:[0-9a-f]{64}$/);
+  assert.match(rate.input.Key?.pk.S ?? '', /^RATE#[0-9a-f]{64}$/);
+  assert.deepEqual(rate.input.Key, { pk: rate.input.Key?.pk, sk: { S: 'ATTEMPTS' } });
   assert.equal(rate.input.ExpressionAttributeValues?.[':limit'].N, '10');
-  assert.equal(best.input.Key?.id.S, 'player:' + valid.playerId);
+  assert.deepEqual(best.input.Key, { pk: { S: 'PLAYER#' + valid.playerId }, sk: { S: 'BEST' } });
   assert.equal(best.input.ConditionExpression, 'attribute_not_exists(score) OR score < :score');
   assert.equal(best.input.ReturnValuesOnConditionCheckFailure, 'ALL_OLD');
 });
 
 test('a repeat or lower score returns the best stored by the winning write', async t => {
   t.mock.method(DynamoDBClient.prototype, 'send', async (command: UpdateItemCommand) => {
-    if (command.input.Key?.id.S?.startsWith('player:')) {
+    if (command.input.Key?.sk.S === 'BEST') {
       throw new ConditionalCheckFailedException({ $metadata: {}, message: 'old score', Item: { score: { N: '75' } } });
     }
     return {};

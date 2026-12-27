@@ -5,8 +5,8 @@ The public URL is `https://orderediting.com/promotions/game`. Vercel routes the 
 ### 1. Create one production table
 
 1. Open [DynamoDB tables in N. Virginia](https://us-east-1.console.aws.amazon.com/dynamodbv2/home?region=us-east-1#tables) in the AWS account that owns the Vercel identity provider. Choose **Create table**.
-2. Name it `oe-game-scores-production`. Set **Partition key** to `id` (String). Leave the table sort key blank. Choose on-demand capacity, retain default encryption and create the table. Do not reuse a merchant table.
-3. Wait for **Active**. On the table's **Indexes** tab choose **Create index**. Use these exact values.
+2. Name it `oe-game-scores-production`. Set **Partition key** to `pk` (String) and **Sort key** to `sk` (String). Both names are lowercase. Choose on-demand capacity, retain default encryption and create the table. Do not reuse a merchant table.
+3. Wait for **Active**. On the table's **Indexes** tab choose **Create index**. The index uses different keys from the table. Use these exact values.
 
 | Global secondary index field | Value |
 | --- | --- |
