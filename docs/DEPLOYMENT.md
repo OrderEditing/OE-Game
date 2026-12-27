@@ -1,51 +1,92 @@
-# Deploy the warehouse game
+## Manual setup for the warehouse game
 
-Use the existing [oe-game project](https://vercel.com/via-glamour/oe-game) in the via-glamour team. This repository is public. Never commit environment files, tokens, deployment bypass secrets or AWS account details.
+The public URL is `https://orderediting.com/promotions/game`. Vercel routes the game, its assets and its API by path. No game DNS record is needed. The game can run while the leaderboard is unavailable.
 
-## 1. Check Vercel
+### 1. Create one production table
 
-- Use Vite at the repository root, Node 22, `npm ci`, `npm run build`, output `dist` and functions in `iad1`.
-- Enable [team OIDC](https://vercel.com/docs/oidc/aws). Keep deployment protection on for generated URLs. Do not share environment variables from marketing or the Shopify app.
-- For automatic builds, grant the Vercel GitHub installation access to OrderEditing/OE-Game only as needed, then connect this repository in Project Settings → Git. Use main for production. Check that main contains the new game before enabling production builds. Until connected, use the CLI from a clean checkout with `vercel link --scope via-glamour --project oe-game`.
-- Keep untrusted fork previews subject to approval. All preview deployments share the preview OIDC subject. Never put real merchant data in either environment.
+1. Open [DynamoDB tables in N. Virginia](https://us-east-1.console.aws.amazon.com/dynamodbv2/home?region=us-east-1#tables) in the AWS account that owns the Vercel identity provider. Choose **Create table**.
+2. Name it `oe-game-scores-production`. Set **Partition key** to `id` (String). Leave the table sort key blank. Choose on-demand capacity, retain default encryption and create the table. Do not reuse a merchant table.
+3. Wait for **Active**. On the table's **Indexes** tab choose **Create index**. Use these exact values.
 
-## 2. Provision two isolated stacks
-
-The AWS infrastructure owner should check the existing IAM OIDC provider for `https://oidc.vercel.com/via-glamour`. Its audience list must include `https://vercel.com/via-glamour`. Reuse the provider. Do not reuse another project's role.
-
-Validate [leaderboard.json](../infrastructure/leaderboard.json) with `cfn-lint infrastructure/leaderboard.json`. In CloudFormation, region `us-east-1`, upload this template twice, one stack at a time. Review the change set and acknowledge CAPABILITY_IAM. Each new stack must add exactly one DynamoDB table and one IAM role. Do not import an existing table. Never change Environment on an existing stack, as that would hand its data to another environment.
-
-| Stack | Environment parameter | Vercel scope |
-| --- | --- | --- |
-| oe-game-preview | preview | Preview |
-| oe-game-production | production | Production |
-
-Wait for CREATE_COMPLETE and an ACTIVE byScore index. The table uses on-demand capacity. Rate counters expire via expiresAt. Player records persist. CloudFormation retains the table on deletion or replacement. Keep the stack and table mapping for recovery.
-
-Trust requires the team issuer, exact audience and exact subject `owner:via-glamour:project:oe-game:environment:production` or the corresponding preview subject in the preview stack. Renaming the team or project requires a planned trust update. The function obtains temporary credentials through the Vercel AWS provider. Never add static AWS keys, a personal access token or a shared DynamoDB policy.
-
-## 3. Bind each stack to its matching environment
-
-In Vercel Project Settings → Environment Variables, use only the corresponding stack outputs. No variable below should start with VITE_ or be exposed in client code.
-
-| Server variable | Source |
+| Global secondary index field | Value |
 | --- | --- |
-| GAME_TABLE | TableName |
-| GAME_AWS_ROLE_ARN | RoleArn |
-| GAME_AWS_REGION | Region, expected us-east-1 |
-| GAME_RATE_SECRET | Independent sensitive random value per environment, at least 32 random bytes encoded as hex |
+| Partition key | `board` (String) |
+| Sort key | `score` (Number) |
+| Index name | `byScore` |
+| Attribute projections | Include, with `nickname` as the only additional attribute |
 
-The region and rate secrets were configured during project creation. Preserve them on redeploy. The secret hashes rate buckets and grants no AWS access. Redeploy after setting the table and role. Local Vite needs no AWS access.
+4. Create the index. Under **Additional settings → Time to Live**, turn on TTL for `expiresAt` (case sensitive). Only the short-lived rate counters receive this field. The game creates its own player records. Do not seed data.
+5. Check that both table and index are **Active**. Keep the table ARN handy for step 3.
 
-In the IAM policy simulator check each role against both stack outputs. Allow UpdateItem only on its TableArn and Query only on its TableArn/index/byScore. Expect implicit denial for the other stack, unrelated tables, table scans, DeleteItem and ListTables. Confirm no additional attached policies. Check trust separately against the exact subject and audience above. Never test denial by writing to another table.
+### 2. Check the existing provider and create the game role
 
-## 4. Verify and release
+Open [IAM → Identity providers](https://console.aws.amazon.com/iam/home#/identity_providers). Select the existing provider for `https://oidc.vercel.com/via-glamour`. Confirm its audiences include `https://vercel.com/via-glamour`. If either is missing, pause and check the shared provider with the AWS owner. Do not replace it or remove other audiences.
 
-1. Run `npm ci`, `npm run typecheck`, `npm run lint`, `npm test` and `npm run build`. On a brand new project Vercel requires a production-target build first. Keep it protected and unassigned with `vercel deploy --prod --skip-domain --scope via-glamour`. Do not attach a custom domain yet.
-2. Deploy a trusted preview with `vercel deploy --environment preview --scope via-glamour`. On that deployment check GET /promotions/game/api/leaderboard returns 200 and a scores array. A 503 is downtime, not an empty board. Check environment scope, deployment age, provider audience, subject, role policy and index status without logging tokens.
-3. In preview only, finish a round, post a nickname, refresh after five seconds and verify the best score survives a lower submission. Check that the proxy supplies the client address for throttling. Confirm the response contains no player IDs. No production test submissions.
-4. Check direct loads and refreshes of /promotions/game and its /play, /tutorial, /intro.html and /leaderboard paths. Test keyboard, touch, restart, radio unlocks and delayed audio loading. Confirm nested assets resolve with their real content types.
-5. Deploy the reviewed production revision with domain assignment disabled. Verify its protected URL and read-only leaderboard GET. Assign the verified production deployment and attach game.orderediting.com to this project, following Vercel DNS instructions. Verify TLS and the same GET through the domain.
-6. Check the marketing preview for /game, /game/tutorial and nested assets. A marketing preview pointing at game.orderediting.com uses production scores. Publish the marketing link only after these checks pass. Game changes then build independently.
+Open **IAM → Roles → Create role → Custom trust policy**. In both JSON blocks replace `ACCOUNT_ID` with your 12-digit AWS account ID locally. Keep the real ID out of this public PR. This [Vercel OIDC trust policy](https://vercel.com/docs/oidc/aws) accepts only the production deployment identity of oe-game.
 
-For a bad game release, restore the previous working deployment with the same stack. To remove the integration, revert marketing routing and the footer link first. Leave the origin available until rollback completes. Never delete or repurpose the table as a rollback step.
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": {
+      "Federated": "arn:aws:iam::ACCOUNT_ID:oidc-provider/oidc.vercel.com/via-glamour"
+    },
+    "Action": "sts:AssumeRoleWithWebIdentity",
+    "Condition": {
+      "StringEquals": {
+        "oidc.vercel.com/via-glamour:aud": "https://vercel.com/via-glamour",
+        "oidc.vercel.com/via-glamour:sub": "owner:via-glamour:project:oe-game:environment:production"
+      }
+    }
+  }]
+}
+```
+
+Choose **Next**. Skip managed permissions. Name the role `oe-game-leaderboard-production`, then create it. No IAM user or long-lived AWS keys are required.
+
+### 3. Add only the two permissions the API uses
+
+Open the new role → **Permissions → Add permissions → Create inline policy → JSON**. Paste the following after replacing both occurrences of `ACCOUNT_ID`. Verify the first resource matches the ARN from step 1 and the second appends `/index/byScore`. Save as `OEGameLeaderboard`.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "dynamodb:UpdateItem",
+      "Resource": "arn:aws:dynamodb:us-east-1:ACCOUNT_ID:table/oe-game-scores-production"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "dynamodb:Query",
+      "Resource": "arn:aws:dynamodb:us-east-1:ACCOUNT_ID:table/oe-game-scores-production/index/byScore"
+    }
+  ]
+}
+```
+
+Check that no other policies are attached. In the [IAM policy simulator](https://policysim.aws.amazon.com/) verify UpdateItem on the table and Query on the index are allowed. Scan, DeleteItem, ListTables and access to unrelated tables should be denied. Do not test with writes to another table. Copy the new role ARN from its **Summary**.
+
+### 4. Connect the game project only
+
+In [oe-game → Settings → Environment Variables](https://vercel.com/via-glamour/oe-game/settings/environment-variables), choose **Production only**. Keep team OIDC enabled. Do not add these variables to marketing or use a VITE_ prefix.
+
+| Variable | Action |
+| --- | --- |
+| `GAME_TABLE` | Add `oe-game-scores-production` |
+| `GAME_AWS_ROLE_ARN` | Add the full role ARN copied in step 3 |
+| `GAME_AWS_REGION` | Verify the existing value is `us-east-1` |
+| `GAME_RATE_SECRET` | Keep the existing sensitive rate-limit secret. It grants no AWS access. |
+
+Redeploy the reviewed game revision to Production after saving. Check GET `/promotions/game/api/leaderboard` on the protected deployment. Expect HTTP 200 and a scores array, initially empty on a new table. A 503 means the board is unavailable. Check environment scope, deployment age, OIDC claims, permissions and index status.
+
+**Optional preview testing.** Leave Preview without a leaderboard by default. For isolated submission tests repeat steps 1–4 with `oe-game-scores-preview`, role `oe-game-leaderboard-preview`, subject ending in `environment:preview` and both policy ARNs pointing to the preview table. Set the two new variables only in Preview. Never widen the production role. Use a trusted preview to submit a nickname and score, refresh after five seconds and verify a lower score cannot replace the best.
+
+### 5. Connect the projects in Vercel
+
+1. In the via-glamour team, create a [Microfrontends group](https://vercel.com/docs/microfrontends/quickstart) with `ordereditingca-marketing` as default and `oe-game` as the child. Do this before deploying the marketing configuration. The marketing project owns `apps/marketing/microfrontends.json`. No external rewrite is required.
+2. Grant the Vercel GitHub installation access to OrderEditing/OE-Game for automated builds, then connect it under **Settings → Git** when main contains the reviewed game. Until then deploy from the reviewed checkout via CLI. Keep generated URLs protected. Use the repository root, Node 22, Vite, `npm ci`, `npm run build`, output `dist` and functions in `iad1`.
+3. Redeploy the game after grouping, verify the production API again and make the reviewed version the child's active production deployment. Use a marketing preview to check `/game`, `/game/tutorial`, `/promotions/game`, its play, tutorial, intro.html and leaderboard pages, assets and API. Check direct refreshes, keyboard, touch, restart and radio. A preview can fall back to the production child. Verify the selected deployment before any test submission.
+4. Publish the marketing routing and footer only after those checks pass. Roll back by restoring the previous marketing deployment first. Preserve the score table and role.

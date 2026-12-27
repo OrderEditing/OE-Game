@@ -1,6 +1,6 @@
 # Order Editing • Warehouse Arcade
 
-This Vite project owns the game, its assets and a Vercel leaderboard function. The marketing integration forwards the full /promotions/game prefix to game.orderediting.com. Use the same prefix in previews. Only the play screen loads Phaser. Music starts on a player action.
+This Vite project owns the game, its assets and a Vercel leaderboard function. Vercel Microfrontends routes /promotions/game and its descendants from the marketing website to this project. Use the same prefix in previews. Only the play screen loads Phaser. Music starts on a player action.
 
 ## Local checks
 
@@ -8,7 +8,7 @@ Use Node 22. Run `npm ci`, `npm run typecheck`, `npm run lint`, `npm test` and `
 
 ## Deploying the game
 
-Follow the [deployment runbook](docs/DEPLOYMENT.md). Each environment needs a new game-only table and its own OIDC role. Keep the marketing link disabled until the production API works.
+Follow the [deployment runbook](docs/DEPLOYMENT.md). Create one dedicated production table and OIDC role manually. Preview scores are optional and require isolated resources. Keep the marketing link disabled until the production API works.
 
 ## Public scores
 
