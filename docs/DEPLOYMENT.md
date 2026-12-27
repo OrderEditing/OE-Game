@@ -2,11 +2,11 @@
 
 The public URL is `https://orderediting.com/promotions/game`. Vercel routes the game, its assets and its API by path. No game DNS record is needed. The game can run while the leaderboard is unavailable.
 
-### 1. Create one production table
+### 1. Configure the production table
 
-1. Open [DynamoDB tables in N. Virginia](https://us-east-1.console.aws.amazon.com/dynamodbv2/home?region=us-east-1#tables) in the AWS account that owns the Vercel identity provider. Choose **Create table**.
-2. Name it `oe-game-scores-production`. Set **Partition key** to `pk` (String) and **Sort key** to `sk` (String). Both names are lowercase. Choose on-demand capacity, retain default encryption and create the table. Do not reuse a merchant table.
-3. Wait for **Active**. On the table's **Indexes** tab choose **Create index**. The index uses different keys from the table. Use these exact values.
+1. Open [DynamoDB tables in N. Virginia](https://us-east-1.console.aws.amazon.com/dynamodbv2/home?region=us-east-1#tables) and select the existing game table `oe-game-scores`.
+2. Confirm **Partition key** is `pk` (String), **Sort key** is `sk` (String) and capacity is on demand. Use this table only for the game.
+3. Once the table is **Active**, open **Indexes**. If `byScore` is missing, choose **Create index**. The index uses different keys from the table. Use these exact values.
 
 | Global secondary index field | Value |
 | --- | --- |
@@ -56,12 +56,12 @@ Open the new role → **Permissions → Add permissions → Create inline policy
     {
       "Effect": "Allow",
       "Action": "dynamodb:UpdateItem",
-      "Resource": "arn:aws:dynamodb:us-east-1:ACCOUNT_ID:table/oe-game-scores-production"
+      "Resource": "arn:aws:dynamodb:us-east-1:ACCOUNT_ID:table/oe-game-scores"
     },
     {
       "Effect": "Allow",
       "Action": "dynamodb:Query",
-      "Resource": "arn:aws:dynamodb:us-east-1:ACCOUNT_ID:table/oe-game-scores-production/index/byScore"
+      "Resource": "arn:aws:dynamodb:us-east-1:ACCOUNT_ID:table/oe-game-scores/index/byScore"
     }
   ]
 }
@@ -75,7 +75,7 @@ In [oe-game → Settings → Environment Variables](https://vercel.com/via-glamo
 
 | Variable | Action |
 | --- | --- |
-| `GAME_TABLE` | Add `oe-game-scores-production` |
+| `GAME_TABLE` | Add `oe-game-scores` |
 | `GAME_AWS_ROLE_ARN` | Add the full role ARN copied in step 3 |
 | `GAME_AWS_REGION` | Verify the existing value is `us-east-1` |
 | `GAME_RATE_SECRET` | Keep the existing sensitive rate-limit secret. It grants no AWS access. |

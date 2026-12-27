@@ -18,7 +18,7 @@ test('the documented role trusts only the production game identity', () => {
 });
 
 test('the documented permissions update only game records and query only the ranking index', () => {
-  const table = 'arn:aws:dynamodb:us-east-1:ACCOUNT_ID:table/oe-game-scores-production';
+  const table = 'arn:aws:dynamodb:us-east-1:ACCOUNT_ID:table/oe-game-scores';
   assert.deepEqual(permissions.Statement, [
     { Effect: 'Allow', Action: 'dynamodb:UpdateItem', Resource: table },
     { Effect: 'Allow', Action: 'dynamodb:Query', Resource: table + '/index/byScore' },
