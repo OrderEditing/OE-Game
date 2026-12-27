@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, forwardRef, useImperativeHandle } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, type RefObject, forwardRef, useImperativeHandle } from 'react';
 import { tracks, type Track } from '../data/musicData';
 import { stationTracker } from '../game/utils/stationTracker';
 import './Radio.css';
@@ -17,12 +17,57 @@ const gameOver: Track = {
   src: 'game/Music/BG-Music/Game Over.mp3', lyrics: '', stationType: 'warehouse',
 };
 
+function TrackProgress({ audioRef, track }: { audioRef: RefObject<HTMLAudioElement>; track: Track }) {
+  const [duration, setDuration] = useState(0);
+  const [currentTime, setCurrentTime] = useState(0);
+
+  useLayoutEffect(() => {
+    const audio = audioRef.current!;
+    let displayedSecond = -1;
+    function syncTime() {
+      const second = Math.floor(audio.currentTime);
+      if (second === displayedSecond) return;
+      displayedSecond = second;
+      setCurrentTime(second);
+    }
+    const syncDuration = () => setDuration(Number.isFinite(audio.duration) ? audio.duration : 0);
+    syncTime();
+    syncDuration();
+    audio.addEventListener('timeupdate', syncTime);
+    audio.addEventListener('durationchange', syncDuration);
+    return () => {
+      audio.removeEventListener('timeupdate', syncTime);
+      audio.removeEventListener('durationchange', syncDuration);
+    };
+  }, [audioRef]);
+
+  function formatTime(seconds: number) {
+    return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
+  }
+
+  return (
+    <>
+      <div className="track-info-container">
+        <div className="track-title">{track.title}</div>
+        <div className="track-artist">{track.artist}</div>
+        <div className="time-display">
+          {formatTime(currentTime)} / {formatTime(duration)}
+        </div>
+      </div>
+
+      <input type="range" aria-label="Track position" min={0} max={duration} value={currentTime}
+        disabled={!duration} onChange={event => {
+          if (audioRef.current) audioRef.current.currentTime = event.currentTarget.valueAsNumber;
+        }}
+      />
+    </>
+  );
+}
+
 const Radio = forwardRef<RadioHandle, RadioProps>(({ isOpen, onClose }, ref) => {
   const [currentTrack, setCurrentTrack] = useState(tracks[0]);
   const [isPlaying, setIsPlaying] = useState(false);
   const [volume, setVolume] = useState(1);
-  const [duration, setDuration] = useState(0);
-  const [currentTime, setCurrentTime] = useState(0);
   const [activeTab, setTab] = useState<'lyrics' | 'playlist'>('playlist');
   const [error, setError] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -36,8 +81,6 @@ const Radio = forwardRef<RadioHandle, RadioProps>(({ isOpen, onClose }, ref) => 
     if (audio.getAttribute('src') !== track.src) {
       audio.src = track.src;
       setCurrentTrack(track);
-      setCurrentTime(0);
-      setDuration(0);
     }
     audio.play().catch(reason => {
       if (reason.name !== 'AbortError') setError(true);
@@ -59,8 +102,6 @@ const Radio = forwardRef<RadioHandle, RadioProps>(({ isOpen, onClose }, ref) => 
         audio.removeAttribute('src');
         audio.load();
         setCurrentTrack(tracks[0]);
-        setCurrentTime(0);
-        setDuration(0);
       }
     }
     function finish() {
@@ -86,10 +127,6 @@ const Radio = forwardRef<RadioHandle, RadioProps>(({ isOpen, onClose }, ref) => 
     audioRef.current.currentTime = 0;
   }
 
-  function formatTime(seconds: number) {
-    return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
-  }
-
   const renderEqualizer = () => {
     return (
       <div className="equalizer">
@@ -109,8 +146,6 @@ const Radio = forwardRef<RadioHandle, RadioProps>(({ isOpen, onClose }, ref) => 
         preload="none"
         onPlaying={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
-        onTimeUpdate={e => setCurrentTime(e.currentTarget.currentTime)}
-        onLoadedMetadata={e => setDuration(e.currentTarget.duration)}
         onEnded={() => {
           setIsPlaying(false);
           if (currentTrack !== gameOver) changeTrack(playlist[(index + 1) % playlist.length]);
@@ -137,20 +172,7 @@ const Radio = forwardRef<RadioHandle, RadioProps>(({ isOpen, onClose }, ref) => 
             <div className="radio-body">
               {/* Left side: Controls - made more compact */}
               <div className="radio-controls">
-                {/* Track info with more compact layout */}
-                <div className="track-info-container">
-                  <div className="track-title">{currentTrack.title}</div>
-                  <div className="track-artist">{currentTrack.artist}</div>
-                  <div className="time-display">
-                    {formatTime(currentTime)} / {formatTime(duration)}
-                  </div>
-                </div>
-
-                <input type="range" aria-label="Track position" min={0} max={duration} value={currentTime}
-                  disabled={!duration} onChange={event => {
-                    if (audioRef.current) audioRef.current.currentTime = event.currentTarget.valueAsNumber;
-                  }}
-                />
+                <TrackProgress audioRef={audioRef} track={currentTrack} />
 
                 {/* Playback controls in a more condensed layout */}
                 <div className="control-panel">

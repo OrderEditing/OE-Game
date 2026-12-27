@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { beltPixelsPerSecond, feetOnSwitch, motionSeconds, playerPixelsPerSecond, withinReach } from '../motion';
 import { SpeechBubble } from '../ui/SpeechBubble';
 import { regularComments, powerUpComments } from '../data/BuyerComments';
 import { stationTracker } from '../utils/stationTracker';
@@ -21,7 +22,6 @@ interface Station {
   type: string;
   container: Phaser.GameObjects.Container;
   isUnlocked: boolean;
-  bounds: Phaser.Geom.Rectangle | null;
   sign: Phaser.GameObjects.Container;
 }
 export class Level1Scene extends Phaser.Scene {
@@ -36,7 +36,6 @@ export class Level1Scene extends Phaser.Scene {
   private cKey!: Phaser.Input.Keyboard.Key;
   private fKey!: Phaser.Input.Keyboard.Key; // New f key for cheat code
   private lKey!: Phaser.Input.Keyboard.Key; // New l key for reducing lives cheat
-  private playerSpeed: number = 8; // Changed from 4 to 8 for faster movement
   private carriedEdits: { type: string, icon: Phaser.GameObjects.Text }[] = [];
   private maxCarriedEdits: number = 3; // Maximum number of edits the player can carry at once
   private ordersCompleted: number = 0;
@@ -46,15 +45,15 @@ export class Level1Scene extends Phaser.Scene {
   private lives: number = 3;
   private livesContainer!: Phaser.GameObjects.Container;
   private failedOrders: number = 0;
+  private pendingSpawn = false;
   private orderGenerationTimer: Phaser.Time.TimerEvent | null = null;
   private nextOrderDelay: number = 5000; // Longer initial delay (was 3000)
   private hamishSprite: Phaser.GameObjects.Sprite | null = null;
   private kirilSprite: Phaser.GameObjects.Sprite | null = null;
   private oeLogoSprite: Phaser.GameObjects.Sprite | null = null; // Add oeLogoSprite property
-  private conveyorSpeed: number = 0.5; // Much slower initial speed (was 2)
   private powerUpActive: boolean = false;
   private powerUpTimer: number = 0;
-  private powerUpDuration: number = 30000; // 30 seconds of power-up time
+  private readonly powerUpDuration = 30000;
   private stationUnlockText!: Phaser.GameObjects.Text;
   private stationUnlockContainer!: Phaser.GameObjects.Container;
   private powerUpAvailable: boolean = false;
@@ -65,10 +64,8 @@ export class Level1Scene extends Phaser.Scene {
   private animationTime: number = 0;
   private currentAnimationFrame: number = 0; // Match the main branch value
   private animationFrameDuration: number = 125; // 8 frames per second = 125ms per frame
-  private powerUpSwitchBounds!: Phaser.Geom.Rectangle;
   private powerUpReadyText!: Phaser.GameObjects.Text;
   private powerUpCircularText: Phaser.GameObjects.Container | null = null;
-  private circularTextAngle: number = 0;
   private buttonFlashTimer: number = 0;
   private buttonFlashInterval: number = 1000; // 1 second interval
   private buttonFlashState: boolean = false;
@@ -87,7 +84,6 @@ export class Level1Scene extends Phaser.Scene {
   constructor() {
     super({ key: 'Level1Scene' });
     console.log('Level1Scene constructor called');
-    this.powerUpDuration = 30000; // 30 seconds of power-up time
     this.lives = 3;
   }
 
@@ -106,12 +102,12 @@ export class Level1Scene extends Phaser.Scene {
     this.lastUnlockedAtEditCount = 0;  // Reset unlock counter
     this.manualOrdersCompleted = 0;
     this.failedOrders = 0;
+    this.pendingSpawn = false;
     this.orders = [];                  // Clear existing orders
     this.carriedEdits = [];            // Clear carried edits
     this.powerUpActive = false;
     this.powerUpAvailable = false;
     this.nextOrderDelay = 5000;        // Reset order delay
-    this.conveyorSpeed = 0.5;          // Reset conveyor speed
     this.recentComments = [];          // Clear recent comments
     this.activeBubbles.clear();        // Clear active bubbles
     this.stations = [];
@@ -400,15 +396,6 @@ export class Level1Scene extends Phaser.Scene {
     // Add input event handlers
     this.powerUpButtonSprite.setInteractive();
     
-    // Initialize power-up button bounds based on the sprite
-    const buttonBounds = this.powerUpButtonSprite.getBounds();
-    this.powerUpSwitchBounds = new Phaser.Geom.Rectangle(
-      buttonBounds.x,
-      buttonBounds.y,
-      buttonBounds.width,
-      buttonBounds.height
-    );
-    
     // Create text for countdown (positioned properly)
     this.powerUpCountdownText = this.add.text(x, y - 30, '', {
       fontSize: '24px',
@@ -459,7 +446,6 @@ export class Level1Scene extends Phaser.Scene {
         type,
         container: this.add.container(stationX, y),
         isUnlocked: index === 0, // Only first station starts unlocked
-        bounds: null,
         sign: this.createStationSign(stationX, y, type),
       };
       // Create table top with a nicer appearance - will be the same for all stations
@@ -489,14 +475,6 @@ export class Level1Scene extends Phaser.Scene {
       }).setOrigin(0.5).setScale(iconScale);
       // Add everything to the container - order matters for layering
       station.container.add([tableShadow, tableTop, tableEdge, icon]);
-      
-      // Create bounds for collision detection
-      station.bounds = new Phaser.Geom.Rectangle(
-        station.container.x - tableSize/2,
-        station.container.y - tableSize/2,
-        tableSize, 
-        tableSize
-      );
       
       // Create and add the station sign
       const sign = station.sign;
@@ -559,24 +537,13 @@ export class Level1Scene extends Phaser.Scene {
     this.orders.splice(index, 1);
   }
 
-  update(time: number, delta: number) {
+  update(_time: number, delta: number) {
     try {
-      
-      // Ensure player speed is always correct
-      if (this.playerSpeed !== 8) {
-        console.log('[Level1Scene] Correcting player speed from', this.playerSpeed, 'to 8');
-        this.playerSpeed = 8;
-      }
-      
-      // First find out if we're near a station for interaction
-      const nearStation = this.isNearStation();
-      
-      if (!this.player) return;
-      // Add check for cursors
-      if (!this.cursors) {
-        console.error('Cursors not initialized in update method');
-        return;
-      }
+      if (!this.player || !this.cursors) return;
+      const seconds = motionSeconds(delta);
+      const playerStep = playerPixelsPerSecond * seconds;
+      const beltStep = beltPixelsPerSecond * seconds;
+
       // Process power-up status
       if (this.powerUpActive) {
         this.updatePowerUp(delta);
@@ -585,122 +552,63 @@ export class Level1Scene extends Phaser.Scene {
       // Animate the conveyor belt texture to make it look like it's moving
       if (this.conveyorBelt && 'tilePositionX' in this.conveyorBelt) {
         // Scroll the texture horizontally to create a movement effect
-        this.conveyorBelt.tilePositionX -= this.conveyorSpeed; // Adjust speed as needed
+        this.conveyorBelt.tilePositionX -= beltStep;
       }
       
       // Process player movement
       let isMoving = false;
       let direction = this.lastDirection;
       
-      // Save the previous player position before any movement
-      const prevY = this.player.y;
-      
-      // Create a buffer zone around the conveyor belt
-      const conveyorBufferTop = this.conveyorBelt.y - 90; // Significantly increased buffer to keep player's shadow from touching
-      const conveyorBufferBottom = this.conveyorBelt.y + 20; // 20px buffer below conveyor
-      
-      // Check for movement keys and update player position
-      // But don't allow movement onto the conveyor belt
       let newX = this.player.x;
       let newY = this.player.y;
 
       if (this.cursors.left.isDown || held.has('left')) {
-        newX -= this.playerSpeed;
+        newX -= playerStep;
         direction = 'left';
         isMoving = true;
       } else if (this.cursors.right.isDown || held.has('right')) {
-        newX += this.playerSpeed;
+        newX += playerStep;
         direction = 'right';
         isMoving = true;
       }
       
       if (this.cursors.up.isDown || held.has('up')) {
-        newY -= this.playerSpeed;
+        newY -= playerStep;
         direction = 'up';
         isMoving = true;
       } else if (this.cursors.down.isDown || held.has('down')) {
-        newY += this.playerSpeed; 
+        newY += playerStep;
         direction = 'down';
         isMoving = true;
       }
       
-      // Check if the player's new position would put them on the conveyor belt
-      const futurePlayerY = newY;
-      
-      // Block movement if player would cross the conveyor buffer zone
-      if (futurePlayerY <= conveyorBufferTop && futurePlayerY >= prevY && prevY > conveyorBufferTop) {
-        // Player trying to move up onto conveyor belt - block it
-        newY = conveyorBufferTop + 1; // Keep them just below the buffer
-      } else if (futurePlayerY >= conveyorBufferBottom && futurePlayerY <= prevY && prevY < conveyorBufferBottom) {
-        // Player trying to move down onto conveyor belt - block it
-        newY = conveyorBufferBottom - 1; // Keep them just above the buffer
-      }
-      
-      // If the player is already within the forbidden zone, push them out
-      if (futurePlayerY > conveyorBufferTop && futurePlayerY < conveyorBufferBottom) {
-        // Determine which side they're closer to
-        if (Math.abs(futurePlayerY - conveyorBufferTop) < Math.abs(futurePlayerY - conveyorBufferBottom)) {
-          newY = conveyorBufferTop + 1; // Put them just below the top buffer
-        } else {
-          newY = conveyorBufferBottom - 1; // Put them just above the bottom buffer
-        }
-      }
-      
-      // Update player position
-      this.player.x = newX;
-      this.player.y = newY;
-      
-      // Keep player within bounds
-      if (this.player.x < 30) this.player.x = 30;
-      if (this.player.x > this.cameras.main.width - 30) this.player.x = this.cameras.main.width - 30;
-      if (this.player.y < 30) this.player.y = 30;
-      if (this.player.y > this.cameras.main.height - 30) this.player.y = this.cameras.main.height - 30;
+      // The warehouse floor ends just above the conveyor.
+      this.player.x = Phaser.Math.Clamp(newX, 30, this.cameras.main.width - 30);
+      this.player.y = Phaser.Math.Clamp(newY, 30, this.conveyorBelt.y - 89);
       // Update animation based on direction and movement
       if (direction !== this.lastDirection || (this.lastMoving !== isMoving)) {
         this.lastDirection = direction;
         this.lastMoving = isMoving;
       }
       // Update player animation manually
-      this.updatePlayerAnimation(time, delta);
+      this.updatePlayerAnimation(delta);
       // Update current carrying edit position
-      if (this.carriedEdits.length > 0) {
+      if (isMoving && this.carriedEdits.length > 0) {
         this.updateCarriedEditsPosition();
       }
       // Handle conveyor belt movement for orders
-      this.updateOrderPositions();
-      // Handle space bar for edit actions
+      this.updateOrderPositions(beltStep);
+      const onButton = feetOnSwitch(this.player, this.powerUpButtonSprite);
       if (consumeEdit() || Phaser.Input.Keyboard.JustDown(this.spaceKey)) {
-        console.log("Spacebar pressed. Near station:", nearStation?.type);
-        console.log("Current carried edits:", this.carriedEdits.length);
-        
-        // First check if we're trying to apply an edit to an order
-        if (this.carriedEdits.length > 0 && this.tryApplyEditsToOrder()) {
-          // Successfully applied, do nothing else
-          console.log("Applied edit to order");
-        }
-        // Then check if we're near a station to collect an edit
-        else if (nearStation) {
-          console.log("Near station and spacebar pressed");
-          // Always try to pick up an edit when near a station
-          this.pickupEdit(nearStation);
-        }
-        // Then check if we're near the power-up switch
-        else if (this.isNearPowerUpSwitch()) {
-          console.log("Near power switch");
-          // Near power-up switch, activate it
-          this.handlePowerUpButtonClick();
-        }
-        // Otherwise, if we have edits, discard the first one
-        else if (this.carriedEdits.length > 0) {
-          console.log("Discarding first edit");
-          // Not near a station or order, discard the first edit
-          this.removeFirstEdit();
+        if (!this.carriedEdits.length || !this.tryApplyEditsToOrder()) {
+          const station = this.isNearStation();
+          if (station) this.pickupEdit(station);
+          else if (onButton) this.handlePowerUpButtonClick();
+          else this.removeFirstEdit();
         }
       }
-      
-      // Check if player is stepping on the button
-      this.checkPlayerOnButton();
-      
+      this.checkPlayerOnButton(onButton);
+
       // Handle button flashing when power-up is available
       this.updateButtonFlashing(delta);
       
@@ -734,65 +642,12 @@ export class Level1Scene extends Phaser.Scene {
     }
   }
 
-  private isNearStation(): Station | null {
-    if (!this.player) return null;
-    
-    // Create a larger detection area around the player for easier interaction
-    const playerBounds = new Phaser.Geom.Rectangle(
-      this.player.x - 50, // Larger detection area
-      this.player.y - 50, // Larger detection area
-      100, 100           // Increased from 60, 60
-    );
-    
-    // Check each unlocked station
-    for (const station of this.stations) {
-      if (station.isUnlocked) {
-        const stationBounds = new Phaser.Geom.Rectangle(
-          station.container.x - 60,
-          station.container.y - 60,
-          120, 120
-        );
-        
-        if (Phaser.Geom.Rectangle.Overlaps(playerBounds, stationBounds)) {
-          // Log that we're near a station for debugging
-          console.log(`Near station: ${station.type}`);
-          return station;
-        }
-      }
-    }
-    
-    return null;
+  private isNearStation() {
+    // The pickup area extends 50px past each edge of the 120px station.
+    return this.stations.find(station => station.isUnlocked && withinReach(this.player, station.container, 110));
   }
 
-  private isNearPowerUpSwitch(): boolean {
-    if (!this.player || !this.powerUpSwitchBounds || !this.powerUpButtonSprite) return false;
-    
-    // Get player bounds
-    const playerBounds = this.player.getBounds();
-    
-    // Get button bounds, but create a smaller one focused on the center/bottom of the button
-    // This makes it harder to trigger from the top and requires more precise positioning
-    const rawButtonBounds = this.powerUpButtonSprite.getBounds();
-    const buttonBounds = new Phaser.Geom.Rectangle(
-      rawButtonBounds.x + rawButtonBounds.width * 0.2,  // 20% inset from left
-      rawButtonBounds.y + rawButtonBounds.height * 0.4, // 40% down from top (lower half)
-      rawButtonBounds.width * 0.6,                      // 60% of original width
-      rawButtonBounds.height * 0.6                      // 60% of original height
-    );
-    
-    // Create an ultra-precise collision area at the very bottom of the player's feet
-    const playerFeetBounds = new Phaser.Geom.Rectangle(
-      playerBounds.x + playerBounds.width * 0.45,
-      playerBounds.y + playerBounds.height - 2,
-      playerBounds.width * 0.1,
-      2
-    );
-    
-    // Check for collision with the adjusted button bounds
-    return Phaser.Geom.Rectangle.Overlaps(playerFeetBounds, buttonBounds);
-  }
-
-  private updatePlayerAnimation(_time: number, delta: number) {
+  private updatePlayerAnimation(delta: number) {
     if (!this.player) return;
     
     // Add time to the animation timer
@@ -801,7 +656,7 @@ export class Level1Scene extends Phaser.Scene {
     // When we reach the frame duration, advance to the next frame
     if (this.animationTime >= this.animationFrameDuration) {
       // Reset the timer
-      this.animationTime = 0;
+      this.animationTime %= this.animationFrameDuration;
       
       // Advance to the next frame
       this.currentAnimationFrame++;
@@ -898,39 +753,31 @@ export class Level1Scene extends Phaser.Scene {
       }
     ).setOrigin(0.5).setDepth(100);
     
-    // Save the carried edit
-    this.carriedEdits.push({
-      type: station.type,
-      icon: editIcon
-    });
-    
-    console.log(`After pickup, carried edits: ${this.carriedEdits.length}`);
-    
-    // Position the edit icons correctly
+    const first = this.carriedEdits.length === 0;
+    this.carriedEdits.push({ type: station.type, icon: editIcon });
     this.updateCarriedEditsPosition();
-    
-    // Add an animation for the pickup
     this.tweens.add({
       targets: editIcon,
-      scale: { from: 0, to: 1 },
+      scale: { from: 0, to: first ? 1.2 : 1 },
       duration: 200,
-      ease: 'Bounce.Out'
+      ease: 'Bounce.Out',
+      onComplete: first ? () => this.pulseFirstEdit(editIcon) : undefined
     });
-    
-    // Add station-specific animation when edit is grabbed
     this.animateStationOnPickup(station);
-    
-    // Add sound effect if sound system exists
-    if (this.sound && this.sound.add) {
-      try {
-        const pickupSound = this.sound.add('pickup', { volume: 0.5 });
-        pickupSound.play();
-      } catch (error) {
-        console.error('Could not play pickup sound:', error);
-      }
-    }
   }
-  
+
+  private pulseFirstEdit(icon: Phaser.GameObjects.Text) {
+    this.tweens.add({
+      targets: icon,
+      scale: { from: 1.2, to: 1.3 },
+      alpha: { from: 1, to: 0.8 },
+      ease: 'Sine.InOut',
+      duration: 500,
+      yoyo: true,
+      repeat: -1
+    });
+  }
+
   // Add a new method for station animations
   private animateStationOnPickup(station: Station) {
     // Get the station container which contains all visual elements
@@ -1055,37 +902,11 @@ export class Level1Scene extends Phaser.Scene {
   }
 
   private tryApplyEditsToOrder(): boolean {
-    if (this.carriedEdits.length === 0) return false;
-    
-    console.log('Trying to apply edit to order');
-    
-    // Increase detection range for player-order overlap
-    const playerBounds = new Phaser.Geom.Rectangle(
-      this.player.x - 60, // Increased from 40
-      this.player.y - 60, // Increased from 40
-      120, 120           // Increased from 80, 80
-    );
-    
-    let applied = false;
-    
-    // Loop through all orders to check for overlap
-    for (const order of this.orders) {
-      // Also increase order bounds
-      const orderBounds = new Phaser.Geom.Rectangle(
-        order.x - 60,    // Increased from 50
-        order.y - 60,    // Increased from 50
-        120, 120        // Increased from 100, 100
-      );
-      
-      if (Phaser.Geom.Rectangle.Overlaps(playerBounds, orderBounds)) {
-        console.log('Found overlapping order, applying edit');
-        this.applyEditToOrder(order);
-        applied = true;
-        break;
-      }
-    }
-    
-    return applied;
+    const order = this.orders.find(candidate => withinReach(this.player, candidate, 120));
+    if (!order) return false;
+    // Even an incorrect edit consumes this action, so it must not also discard the icon.
+    this.applyEditToOrder(order);
+    return true;
   }
 
   private applyEditToOrder(order: Order) {
@@ -1173,25 +994,26 @@ export class Level1Scene extends Phaser.Scene {
     }
   }
   
-  // New method to remove just the first edit
   private removeFirstEdit() {
-    if (this.carriedEdits.length === 0) return;
-    
-    const editToRemove = this.carriedEdits.shift();
-    if (!editToRemove) return;
-    
-    // Create a quick fade-out effect
+    const removed = this.carriedEdits.shift();
+    if (!removed) return;
+
+    this.tweens.killTweensOf(removed.icon);
     this.tweens.add({
-      targets: editToRemove.icon,
+      targets: removed.icon,
       alpha: 0,
-      scale: { from: 1, to: 0 },
+      scale: 0,
       duration: 300,
-      onComplete: () => {
-        editToRemove.icon.destroy();
-        // Update positions of remaining edits
-        this.updateCarriedEditsPosition();
-      }
+      onComplete: () => removed.icon.destroy()
     });
+
+    // A quick edit can promote the next icon before its pickup bounce finishes.
+    const next = this.carriedEdits[0];
+    if (next) {
+      this.tweens.killTweensOf(next.icon);
+      this.pulseFirstEdit(next.icon);
+      this.updateCarriedEditsPosition();
+    }
   }
 
   private markEditAsApplied(order: Order, editType: string) {
@@ -1393,8 +1215,7 @@ export class Level1Scene extends Phaser.Scene {
     // Add it to the container so it moves with the order
     order.container.add(completionEmoji);
     
-    // Add a little animation to the emoji
-    this.tweens.add({
+    const pulse = this.tweens.add({
       targets: completionEmoji,
       y: '-=20',
       alpha: { from: 1, to: 0.8 },
@@ -1404,6 +1225,8 @@ export class Level1Scene extends Phaser.Scene {
       repeat: -1
     });
     
+    completionEmoji.once(Phaser.GameObjects.Events.DESTROY, pulse.stop, pulse);
+
     // Only count manually completed orders (not created during power-up) towards power-up progress
     // This ensures that power-ups only apply to new orders and players earn power-ups through manual edits
     if (!order.createdDuringPowerUp && this.manualOrdersCompleted % 5 === 0 && !this.powerUpActive && !this.powerUpAvailable) {
@@ -1411,13 +1234,13 @@ export class Level1Scene extends Phaser.Scene {
     }
   }
   // Update the order positions function to show comments
-  private updateOrderPositions() {
+  private updateOrderPositions(beltStep: number) {
     // Move orders along conveyor belt
     for (let i = this.orders.length - 1; i >= 0; i--) {
       const order = this.orders[i];
       
       // Move all orders to the right (including completed ones)
-      order.x += this.conveyorSpeed;
+      order.x += beltStep;
       
       // Update container position
       if (order.container) {
@@ -1642,42 +1465,15 @@ export class Level1Scene extends Phaser.Scene {
   }
 
   private startLogoBouncingAnimation() {
-    console.log('Starting logo wiggle animation');
-    
-    // Safety check
-    if (!this.oeLogoSprite || !this.oeLogoSprite.active) {
-      console.error('OE Logo sprite not found or not active');
-      return;
-    }
-    
-    try {
-      const width = this.cameras.main.width;
-      const height = this.cameras.main.height;
-      
-      console.log(`Screen dimensions: ${width}x${height}`);
-      console.log(`Logo current position: ${this.oeLogoSprite.x}, ${this.oeLogoSprite.y}`);
-      
-      // Set up a timer to wiggle every 5 seconds
-      this.time.addEvent({
-        delay: 10000, // 10 seconds
-        loop: true,
-        callback: () => {
-          // Only wiggle if the power-up is still active
-          if (this.powerUpActive && this.oeLogoSprite && this.oeLogoSprite.active) {
-            this.wiggleLogo();
-          }
-        }
-      });
-      
-      // Do an initial wiggle right away
-      this.wiggleLogo();
-      
-      console.log('Wiggle timer started successfully');
-    } catch (error) {
-      console.error('Error in startLogoBouncingAnimation:', error);
-    }
+    this.wiggleLogo();
+    this.time.addEvent({
+      delay: 10000,
+      repeat: 1,
+      callback: this.wiggleLogo,
+      callbackScope: this
+    });
   }
-  
+
   private wiggleLogo() {
     if (!this.oeLogoSprite || !this.oeLogoSprite.active) return;
     
@@ -1699,101 +1495,17 @@ export class Level1Scene extends Phaser.Scene {
   }
 
   private updateCarriedEditsPosition() {
-    if (this.carriedEdits.length === 0) return;
-    
-    // Base position offset depending on direction
-    let baseOffsetX = 0;
-    let baseOffsetY = -25; 
-    
-    // Adjust based on player direction
-    if (this.lastDirection === 'left') {
-      baseOffsetX = -20;
-      baseOffsetY = 35; // Much lower position (was 20) to be closer to hands
-    } else if (this.lastDirection === 'right') {
-      baseOffsetX = 20;
-      baseOffsetY = 35; // Much lower position (was 20) to be closer to hands
-    } else if (this.lastDirection === 'up') {
-      baseOffsetX = 0;
-      baseOffsetY = -20; // Keep the same position for up direction
-    } else if (this.lastDirection === 'down') {
-      baseOffsetX = 0;
-      baseOffsetY = 40; // Keep the current position for down direction
-    }
-    
-    // Arrange edits in a small arc above the player
+    const direction = this.lastDirection;
+    const offsetX = direction === 'left' ? -20 : direction === 'right' ? 20 : 0;
+    const offsetY = direction === 'up' ? -20 : direction === 'down' ? 40 : 35;
+    const startX = this.player.x + offsetX - (this.carriedEdits.length - 1) * 10;
+
     for (let i = 0; i < this.carriedEdits.length; i++) {
-      const edit = this.carriedEdits[i];
-      
-      // Horizontal spread based on how many edits we have
-      let offsetX = 0;
-      
-      // If multiple edits, spread them out
-      if (this.carriedEdits.length > 1) {
-        // Calculate spacing based on number of edits
-        const spacing = 20; // Space between each edit
-        const totalWidth = (this.carriedEdits.length - 1) * spacing;
-        offsetX = -totalWidth / 2 + i * spacing;
-      }
-      
-      // Set position
-      edit.icon.x = this.player.x + baseOffsetX + offsetX;
-      edit.icon.y = this.player.y + baseOffsetY;
-      
-      // First edit in the array (oldest) is slightly bigger and has a highlight to indicate it's next to be used
-      if (i === 0) {
-        edit.icon.setScale(1.2);
-        
-        // Add a subtle pulsing effect to the next-to-use edit
-        if (!this.tweens.isTweening(edit.icon)) {
-          this.tweens.add({
-            targets: edit.icon,
-            scale: { from: 1.2, to: 1.3 },
-            alpha: { from: 1, to: 0.8 },
-            ease: 'Sine.InOut',
-            duration: 500,
-            yoyo: true,
-            repeat: -1
-          });
-        }
-      } else {
-        edit.icon.setScale(1.0);
-        // Remove any existing tweens on non-first edits
-        this.tweens.killTweensOf(edit.icon);
-        edit.icon.setAlpha(1.0);
-      }
+      this.carriedEdits[i].icon.setPosition(startX + i * 20, this.player.y + offsetY);
     }
-    
-    // Make sure the edits are always on top
-    this.carriedEdits.forEach(edit => edit.icon.setDepth(100));
   }
 
-  private checkPlayerOnButton() {
-    if (!this.player || !this.powerUpButtonSprite) return;
-    
-    // Get bounds for pixel-perfect collision detection
-    const playerBounds = this.player.getBounds();
-    
-    // Get button bounds, but create a smaller one focused on the center/bottom of the button
-    // This makes it harder to trigger from the top and requires more precise positioning
-    const rawButtonBounds = this.powerUpButtonSprite.getBounds();
-    const buttonBounds = new Phaser.Geom.Rectangle(
-      rawButtonBounds.x + rawButtonBounds.width * 0.2,  // 20% inset from left
-      rawButtonBounds.y + rawButtonBounds.height * 0.4, // 40% down from top (lower half)
-      rawButtonBounds.width * 0.6,                      // 60% of original width
-      rawButtonBounds.height * 0.6                      // 60% of original height
-    );
-    
-    // Create an ultra-precise collision area at the very bottom of the player's feet
-    const playerFeetBounds = new Phaser.Geom.Rectangle(
-      playerBounds.x + playerBounds.width * 0.45,
-      playerBounds.y + playerBounds.height - 2,
-      playerBounds.width * 0.1,
-      2
-    );
-    
-    // If player's feet overlap with button
-    const isOverlapping = Phaser.Geom.Rectangle.Overlaps(playerFeetBounds, buttonBounds);
-    
+  private checkPlayerOnButton(isOverlapping: boolean) {
     // Track whether the player has just entered the button area
     const wasOverlapping = this.playerOnButton;
     this.playerOnButton = isOverlapping;
@@ -1906,7 +1618,8 @@ export class Level1Scene extends Phaser.Scene {
     // Set power-up to active
     this.powerUpActive = true;
     this.powerUpAvailable = false;
-    this.powerUpTimer = this.powerUpDuration; // Extend power-up duration to 30 seconds (30000ms)
+    this.powerUpTimer = this.powerUpDuration;
+    this.powerUpCountdownText.setText(Math.ceil(this.powerUpTimer / 1000) + 's');
     this.buttonFlashTimer = 0;
     
     // Hide the "POWER UP READY" text when activated
@@ -1972,16 +1685,6 @@ export class Level1Scene extends Phaser.Scene {
       }
     });
     
-    // Play activation sound
-    if (this.sound && this.sound.add) {
-      try {
-        const activateSound = this.sound.add('powerup', { volume: 0.7 });
-        activateSound.play();
-      } catch (error) {
-        console.error('Could not play power-up sound:', error);
-      }
-    }
-    
     // Animate Hamish and Kiril sliding in
     this.tweens.add({
       targets: this.hamishSprite,
@@ -1999,38 +1702,15 @@ export class Level1Scene extends Phaser.Scene {
   }
   
   private updatePowerUp(delta: number) {
-    if (this.powerUpActive) {
-      this.powerUpTimer -= delta;
-      const secondsLeft = Math.ceil(this.powerUpTimer / 1000);
-      this.powerUpCountdownText.setText(`${secondsLeft}s`);
-      
-      // Check if power-up has expired
-      if (this.powerUpTimer <= 0) {
-        this.deactivatePowerUp();
-      }
-      
-      // Only auto-complete orders that were created during the power-up
-      // Do not auto-complete existing orders that were on the belt before power-up activation
-      for (const order of this.orders) {
-        if (!order.isComplete && order.createdDuringPowerUp && !order.completedEdits.length) {
-          // Auto-complete all edit types
-          for (const editType of order.types) {
-            order.completedEdits.push(editType);
-            this.markEditAsApplied(order, editType);
-            this.totalEditsApplied++;
-            
-            // Award 10 points for each auto-completed edit
-            this.updateScore(10);
-          }
-          
-          // Complete the order
-          this.completeOrder(order);
-        }
-      }
-    }
+    const priorSeconds = Math.ceil(this.powerUpTimer / 1000);
+    this.powerUpTimer -= delta;
+    const secondsLeft = Math.ceil(this.powerUpTimer / 1000);
+    if (secondsLeft <= 0) this.deactivatePowerUp();
+    else if (secondsLeft !== priorSeconds) this.powerUpCountdownText.setText(secondsLeft + 's');
   }
 
   private generateOrder = () => {
+    if (this.pendingSpawn) return;
     try {
       console.log('Generating new order');
       
@@ -2048,13 +1728,18 @@ export class Level1Scene extends Phaser.Scene {
       const spawnBuffer = 150; // Check area around spawn point
       
       // Find if there's an order in the spawn buffer zone
-      const ordersNearSpawn = this.orders.filter(order => 
+      const ordersNearSpawn = this.orders.some(order =>
         order.x > orderX - this.orderMinSpacing && order.x < spawnBuffer
       );
       
-      if (ordersNearSpawn.length > 0) {
+      if (ordersNearSpawn) {
         console.log('Order in spawn area, delaying generation');
-        this.time.delayedCall(500, this.generateOrder, [], this);
+        // The regular timer can also fire while this lane is occupied.
+        this.pendingSpawn = true;
+        this.time.delayedCall(500, () => {
+          this.pendingSpawn = false;
+          this.generateOrder();
+        });
         return;
       }
       
@@ -2402,17 +2087,9 @@ export class Level1Scene extends Phaser.Scene {
   private setButtonTexture(textureName: string) {
     if (!this.powerUpButtonSprite) return;
     
-    // Store current scale
-    const currentScale = {
-      x: this.powerUpButtonSprite.scaleX,
-      y: this.powerUpButtonSprite.scaleY
-    };
-    
-    // Change texture
-    this.powerUpButtonSprite.setTexture(textureName);
-    
-    // Restore scale to maintain same size
-    this.powerUpButtonSprite.setScale(currentScale.x, currentScale.y);
+    if (this.powerUpButtonSprite.texture.key !== textureName) {
+      this.powerUpButtonSprite.setTexture(textureName);
+    }
   }
 
   private showPowerUpWarning(message: string) {
@@ -2894,39 +2571,10 @@ export class Level1Scene extends Phaser.Scene {
   }
 
   private updateCircularText(delta: number) {
-    if (this.powerUpCircularText) {
-      // Use a consistent, smooth rotation speed that's frame-rate independent
-      // Slower rotation for a more elegant effect (0.0002 instead of 0.0005)
-      this.circularTextAngle += 0.0002 * delta;
-      
-      // Get all text objects in the container
-      const textObjects = this.powerUpCircularText.getAll();
-      const characters = textObjects.length;
-      
-      // Calculate angle step with the gap - to match creation logic
-      const angleStep = (Math.PI * 1.6) / characters;
-      const startAngle = -Math.PI/2 - (angleStep * characters / 2) + (Math.PI * 0.2);
-      
-      const radius = 70; // Same radius used when creating
-      
-      // Update each character's position with smoother interpolation
-      textObjects.forEach((obj, index) => {
-        const text = obj as Phaser.GameObjects.Text;
-        const angle = this.circularTextAngle + startAngle + (index * angleStep);
-        
-        // Use Math.round to prevent subpixel positioning (reduces flickering)
-        const x = Math.round(radius * Math.cos(angle) * 10) / 10;
-        const y = Math.round(radius * Math.sin(angle) * 10) / 10;
-        
-        text.setPosition(x, y);
-        text.setRotation(angle + Math.PI/2);
-        
-        // Pulse the glow slightly based on position
-        const glowIntensity = (Math.sin(this.circularTextAngle * 2 + index * 0.2) + 1) * 4 + 5; // Range 5-13
-        text.setShadowBlur(glowIntensity);
-      });
-    }
+    // Rotate the cached glyphs together. Changing a shadow rerasterizes the text.
+    if (this.powerUpCircularText) this.powerUpCircularText.rotation += 0.0002 * delta;
   }
+
   // Cheat to reduce lives to one
   private reduceToOneLifeCheat() {
     // Only reduce lives if we have more than one
