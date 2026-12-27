@@ -25,7 +25,7 @@ export class SpeechBubble {
   public container: Phaser.GameObjects.Container;
   public text: Phaser.GameObjects.Text;
   private background: Phaser.GameObjects.Graphics;
-  private pointer: Phaser.GameObjects.Graphics;
+
   private timer: Phaser.Time.TimerEvent | null = null;
   
   constructor(config: SpeechBubbleConfig) {
@@ -62,10 +62,6 @@ export class SpeechBubble {
     this.background.lineStyle(borderWidth, borderColor, 1);
     this.background.strokeRoundedRect(-width / 2, -height / 2, width, height, 8);
     
-    // Create an empty graphics object for compatibility
-    this.pointer = config.scene.add.graphics();
-    
-    // Add components to container (without the pointer)
     this.container.add([this.background, this.text]);
     
     // Set depth to ensure it appears above orders

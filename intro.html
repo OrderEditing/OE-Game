@@ -1,8 +1,10 @@
 <!doctype html>
 <html lang="en">
   <head>
+    <base href="%BASE_URL%" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="/game/Misc-Images/OE-Game-Logo.webp" />
+    <link rel="icon" type="image/webp" href="/game/Misc-Images/OE-Game-Logo.webp" />
     <meta property="og:title" content="Order Editing - The Game" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -21,6 +23,7 @@
       }
       
       .intro-container {
+        box-sizing: border-box;
         width: 100%;
         max-width: 1200px;
         margin: 0 auto;
@@ -176,6 +179,7 @@
   </head>
   <body>
     <div class="intro-container">
+      <a href="play" style="color:white">Skip intro</a>
       <button id="soundToggle" class="sound-toggle">
         <span id="soundIcon">🔊</span> SOUND
       </button>
@@ -183,7 +187,7 @@
       <div id="scene1" class="scene scene1">
         <div class="scene-image">
           <!-- Character image - Ed from IT -->
-          <img src="/game/Misc-Images/ED-IT.png" alt="Ed from IT">
+          <img src="/game/Misc-Images/ED-IT.webp" alt="Ed from IT">
         </div>
         <div class="scene-text">
           <p id="text1">It was supposed to be a normal Friday afternoon. Everyone had left for drinks, but Ed from IT stayed behind to finish up some orders...</p>
@@ -193,7 +197,7 @@
       <div id="scene2" class="scene scene2">
         <div class="scene-image">
           <!-- Brand image - Sew and Sow -->
-          <img src="/game/Misc-Images/SewandSow.png" alt="Viral brand moment">
+          <img src="/game/Misc-Images/SewandSow.webp" alt="Viral brand moment">
         </div>
         <div class="scene-text">
           <p id="text2">Then it happened. An A-list TikTokker posted a video wearing a FULL OUTFIT from your brand and was gushing about your full range. From there, things went ballistic!
@@ -216,8 +220,8 @@ Orders started pouring in. And with them, the customer order adjustment requests
     </div>
     
     <script>
-      // Set the flag to indicate that the intro has been viewed
-      sessionStorage.setItem('introViewed', 'true');
+
+
       
       // Function to show scene with fade in
       function showScene(sceneId, delay) {
@@ -354,11 +358,11 @@ Orders started pouring in. And with them, the customer order adjustment requests
       
       // Add click event to enter button
       document.getElementById('enterButton').addEventListener('click', function() {
-        // Set the flag that the game has started
-        sessionStorage.setItem('gameStarted', 'true');
+
+
         
         // Redirect to the game
-        window.location.href = 'game.html';
+        window.location.href = 'play';
       });
     </script>
   </body>

@@ -1,0 +1,37 @@
+@import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+body { margin: 0; background: #0b1226; color: #f6f9ff; }
+.arcade, .loading {
+  box-sizing: border-box;
+  min-height: 100svh;
+  padding: clamp(1rem, 4vw, 3rem) 1rem;
+  background: radial-gradient(ellipse at top, #223f74, transparent 75%),
+    repeating-linear-gradient(0deg, #101931 0 2px, #101730 2px 4px);
+  font: 1.1rem/1.6 system-ui, sans-serif;
+  text-align: center;
+}
+.arcade nav, .arcade .choices, .arcade form {
+  display: flex; justify-content: center; align-items: center; gap: 1rem; flex-wrap: wrap;
+}
+.arcade a { color: #bcf6ff; text-underline-offset: .3em; }
+.arcade :focus-visible { outline: 3px solid white; outline-offset: 6px; }
+.arcade .hero { margin-top: 2rem; width: min(18rem, 65vw); height: 26svh; object-fit: contain; }
+.arcade h1 {
+  font: clamp(1rem, 4.8vw, 3rem)/1.55 'Press Start 2P', monospace;
+  text-shadow: 0 5px #463491; margin: 2rem auto;
+}
+.arcade h1 span { color: #ffdf64; }
+.arcade p, .arcade section, .arcade table, .arcade form { width: min(100%, 34rem); margin: 1.5rem auto; }
+.arcade p { text-wrap: pretty; }
+.arcade button, .arcade .choices a, .arcade input {
+  font: bold 1rem/1.5 system-ui, sans-serif; border-radius: .5rem; border: 2px solid #0a1020;
+  padding: .7rem 1.1rem; background: #ffdf64; color: #101931; box-shadow: 0 4px #a3672f;
+  cursor: pointer; text-decoration: none;
+}
+.arcade input { background: white; box-shadow: none; width: 12rem; max-width: 70vw; cursor: text; }
+.arcade button:disabled { opacity: .7; cursor: wait; }
+.arcade table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.arcade th, .arcade td { padding: .4rem; border-bottom: 1px solid #536890; text-align: left; overflow-wrap: anywhere; }
+.arcade tr > :last-child { text-align: right; }
+.arcade th { color: #ffdf64; }
+.arcade footer { margin-top: 3rem; font-size: .9rem; }

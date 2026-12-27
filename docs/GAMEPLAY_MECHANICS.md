@@ -14,13 +14,6 @@
 - **Styling**: Tailwind CSS 3.3
 - **Version Control**: Git
 
-### Planned Future Integrations
-- **Database**: Firebase Firestore for user data, leaderboards, and game state persistence
-- **Authentication**: Firebase Authentication for user login and profile management
-- **Hosting**: Vercel for automated deployments and global edge network distribution
-- **Security**: Vercel Edge Functions and Firebase Security Rules for backend protection
-- **Analytics**: Firebase Analytics for player behavior insights and game performance metrics
-
 ## Game Objectives
 
 - Apply the correct edits to each order box on the conveyor belt

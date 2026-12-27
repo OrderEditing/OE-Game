@@ -1,51 +1,8 @@
-/**
- * Level 1 Scene - Main Game Logic
- * 
- * Changes:
- * - Initial setup: Basic game mechanics and UI
- * - Added animations for stations and improved their positioning
- * - Updated player pick up and drop edit logic
- * - Enhanced station interactions with new functionality
- * - Enhanced UI for edit handling including text, outline, and popup messages
- * - Enhanced station graphics with standardized dimensions and centering
- * - Fixed power-up switch interaction which couldn't be triggered due to typo
- * - Improved conveyer belt physics that pushes player towards right
- * - Added helper functions and dynamic text for clearer UI feedback
- * - Updated order generation logic with improved handling
- * - Adjusted collision detection for more precise interactions
- * - Enhanced unlockNextStation with an improved animation, announcement, and reset of count
- * - Flipped conveyor belt arrows to point to the right instead of left
- * - Added conveyor belt push physics to move player rightward
- * - Improved station collision handling to prevent walking through stations and fix sliding issues
- * - Centered stations across the screen with better visibility
- * - Fixed the issue with edits being destroyed by only destroying them when successfully applied to an order
- * - Added visual feedback for invalid edits
- * - Implemented a cleaner discard edit effect with particle animations
- * - Fixed space bar handling to properly pick up edits with a press and carry them until released
- * - Enhanced tryApplyEditToOrder and discardEdit methods to properly handle dropping edits
- * - Enhanced pickupEdit method with better visual feedback and logging
- * - Fixed player movement: added screen boundaries, improved station interaction, and prevented sliding
- * - Fixed the movement code to allow the player to move when carrying an edit and when near stations
- * - IMPORTANT: Player must always be able to move when carrying an edit and near stations
- * - IMPORTANT: Character animations depend on tracking the lastDirection and lastMoving properties
- * - IMPORTANT: Proper collision detection with stations prevents walking through and sliding issues
- * - Fixed station unlocking to only reveal one station at a time, every 5 completed edits
- * - Added tracking of previous player position to properly handle collisions
- * - Fixed collision handling to prevent both sliding and walking through stations
- * - Fixed conveyor belt collision to prevent player from walking onto it
- */
 import Phaser from 'phaser';
-import { gameDebugger } from '../utils/debug';
 import { SpeechBubble } from '../ui/SpeechBubble';
 import { regularComments, powerUpComments } from '../data/BuyerComments';
 import { stationTracker } from '../utils/stationTracker';
-
-// Get the RESET_TRACKER_KEY from stationTracker
-import { stationTracker } from '../utils/stationTracker';
-
-// Add this constant definition for when we need to access it directly
-const RESET_TRACKER_KEY = 'oe-game-tracker-reset';
-
+import { held, consumeEdit, resetControls } from '../controls';
 interface Order {
   id: string;
   types: string[];
@@ -60,7 +17,6 @@ interface Order {
   createdDuringPowerUp?: boolean; // Add createdDuringPowerUp property
   hasComment?: boolean; // Tracks if a comment has been shown for this order
 }
-
 interface Station {
   type: string;
   container: Phaser.GameObjects.Container;
@@ -68,7 +24,6 @@ interface Station {
   bounds: Phaser.Geom.Rectangle | null;
   sign: Phaser.GameObjects.Container;
 }
-
 export class Level1Scene extends Phaser.Scene {
   private player!: Phaser.GameObjects.Sprite;
   private orders: Order[] = [];
@@ -91,29 +46,20 @@ export class Level1Scene extends Phaser.Scene {
   private lives: number = 3;
   private livesContainer!: Phaser.GameObjects.Container;
   private failedOrders: number = 0;
-  private lastSpaceState: boolean = false;
   private orderGenerationTimer: Phaser.Time.TimerEvent | null = null;
   private nextOrderDelay: number = 5000; // Longer initial delay (was 3000)
-  private hamishSprite: Phaser.GameObjects.Sprite;
-  private kirilSprite: Phaser.GameObjects.Sprite;
-  private oeLogoSprite: Phaser.GameObjects.Sprite; // Add oeLogoSprite property
-  private orderSpeedMultiplier: number = 1.0;
-  private maxOrderSpeedMultiplier: number = 2.0;
+  private hamishSprite: Phaser.GameObjects.Sprite | null = null;
+  private kirilSprite: Phaser.GameObjects.Sprite | null = null;
+  private oeLogoSprite: Phaser.GameObjects.Sprite | null = null; // Add oeLogoSprite property
   private conveyorSpeed: number = 0.5; // Much slower initial speed (was 2)
-  private maxConveyorSpeed: number = 3; // Lower max speed (was 4)
-  private debug: boolean = false;
   private powerUpActive: boolean = false;
   private powerUpTimer: number = 0;
   private powerUpDuration: number = 30000; // 30 seconds of power-up time
-  private powerUpText!: Phaser.GameObjects.Text;
   private stationUnlockText!: Phaser.GameObjects.Text;
   private stationUnlockContainer!: Phaser.GameObjects.Container;
-  private powerUpSwitch!: Phaser.GameObjects.Container;
-  private powerUpLight!: Phaser.GameObjects.Rectangle;
-  private powerUpLever!: Phaser.GameObjects.Rectangle;
   private powerUpAvailable: boolean = false;
   private powerUpCountdownText!: Phaser.GameObjects.Text;
-  private conveyorBelt!: Phaser.GameObjects.Rectangle;
+  private conveyorBelt!: Phaser.GameObjects.Rectangle | Phaser.GameObjects.TileSprite;
   private lastDirection: string = 'down';
   private lastMoving: boolean = false;
   private animationTime: number = 0;
@@ -123,57 +69,21 @@ export class Level1Scene extends Phaser.Scene {
   private powerUpReadyText!: Phaser.GameObjects.Text;
   private powerUpCircularText: Phaser.GameObjects.Container | null = null;
   private circularTextAngle: number = 0;
-  private lastFrameTime = 0;
   private buttonFlashTimer: number = 0;
   private buttonFlashInterval: number = 1000; // 1 second interval
   private buttonFlashState: boolean = false;
   private playerOnButton: boolean = false;
   private warningShowing: boolean = false;
   private orderMinSpacing: number = 40; // Minimum space between orders
-  private playerCollisionVisualizer?: Phaser.GameObjects.Rectangle;
-  private showDebugCollisions: boolean = false; // Set to true to see collision boundaries
-
   // Speech bubble related properties
   private activeBubbles: Map<string, SpeechBubble> = new Map();
   private screenWidthThreshold: number = 0; // Will be set in create method
   private commentsEnabled: boolean = true;
   private recentComments: string[] = []; // Track recently shown comments
   private maxRecentComments: number = 5; // How many recent comments to track
-
   private totalEditsCompleted: number = 0;
-  private firstSongUnlocked: boolean = false;
-  private inputsDisabled: boolean = false; // Track if keyboard inputs should be ignored
-  
-  // Add a function to create confetti particle effect
-  private createConfettiEffect(x: number, y: number) {
-    // Create a particle emitter for the confetti effect
-    const emitter = this.add.particles(0, 0, 'pixel', {
-      x: x,
-      y: y,
-      speed: { min: 200, max: 300 },
-      angle: { min: 250, max: 290 },
-      scale: { start: 1, end: 0 },
-      blendMode: 'ADD',
-      lifespan: 2000,
-      gravityY: 300,
-      quantity: 1,
-      frequency: 50, // ms between particles
-      tint: [ 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF ]
-    });
-    
-    // Stop emission after 1 second
-    this.time.delayedCall(1000, () => {
-      emitter.stop();
-      
-      // Remove the emitter after particles fade
-      this.time.delayedCall(2000, () => {
-        emitter.destroy();
-      });
-    });
-    
-    return emitter;
-  }
-
+  private powerUpButtonSprite!: Phaser.GameObjects.Sprite;
+  private powerUpWarningText!: Phaser.GameObjects.Text;
   constructor() {
     super({ key: 'Level1Scene' });
     console.log('Level1Scene constructor called');
@@ -181,261 +91,66 @@ export class Level1Scene extends Phaser.Scene {
     this.lives = 3;
   }
 
-  init(data?: { reset: boolean, fullReset?: boolean }) {
-    console.log('Level1Scene init called', data);
-    
-    const isFullReset = data?.fullReset === true;
-    
-    if (data?.reset) {
-      console.log(`Game restarting - performing ${isFullReset ? 'FULL' : 'standard'} reset in Level1Scene init`);
-      
-      // Reset internal game state variables
-      this.score = 0;
-      this.lives = 3;
-      this.ordersCompleted = 0;
-      this.totalEditsApplied = 0;        // Reset edit count
-      this.lastUnlockedAtEditCount = 0;  // Reset unlock counter
-      this.manualOrdersCompleted = 0;
-      this.failedOrders = 0;
-      this.orders = [];                  // Clear existing orders
-      this.carriedEdits = [];            // Clear carried edits
-      this.powerUpActive = false;
-      this.powerUpAvailable = false;
-      this.nextOrderDelay = 5000;        // Reset order delay
-      this.orderSpeedMultiplier = 1.0;   // Reset speed multiplier
-      this.conveyorSpeed = 0.5;          // Reset conveyor speed
-      this.recentComments = [];          // Clear recent comments
-      this.activeBubbles.clear();        // Clear active bubbles
-      
-      // Handle station reset based on fullReset flag
-      if (isFullReset) {
-        console.log('Performing full station reset due to fullReset flag');
-        
-        // For a full reset, force localStorage cleanup
-        localStorage.removeItem(RESET_TRACKER_KEY);
-        localStorage.removeItem('oe-game-unlock-timestamp');
-        localStorage.removeItem('oe-game-last-unlock');
-        localStorage.removeItem('oe-game-reset-done');
-        
-        // Force reset of stations in localStorage
-        stationTracker.resetStations();
-        console.log('Station tracker reset called from Level1Scene init with fullReset');
-        
-        // Re-initialize stations based on the reset state
-        stationTracker.initializeStations(); 
-        console.log('Station tracker initialized after full reset');
-        
-        // Force any existing stations to be cleared and recreated
-        this.stations = [];
-      } else {
-        // Standard reset
-        console.log('Standard reset: Just resetting station tracker');
-        
-        // Force reset of stations in localStorage
-        stationTracker.resetStations();
-        console.log('Station tracker reset called from Level1Scene init');
-        
-        // Re-initialize stations based on the reset state
-        stationTracker.initializeStations(); 
-        console.log('Station tracker initialized after reset');
-      }
-      
-      // Log the game state after reset
-      console.log('Game reset complete in Level1Scene init');
-    } else {
-      console.log('Level1Scene init called without reset flag');
-      // Ensure stations are initialized even if not resetting fully
-      stationTracker.initializeStations(); 
-    }
+  init() {
+    resetControls();
+    stationTracker.resetStations();
+    this.powerUpCircularText = null;
+    this.playerOnButton = false;
+    this.warningShowing = false;
+    this.totalEditsCompleted = 0;
+    // Reset internal game state variables
+    this.score = 0;
+    this.lives = 3;
+    this.ordersCompleted = 0;
+    this.totalEditsApplied = 0;        // Reset edit count
+    this.lastUnlockedAtEditCount = 0;  // Reset unlock counter
+    this.manualOrdersCompleted = 0;
+    this.failedOrders = 0;
+    this.orders = [];                  // Clear existing orders
+    this.carriedEdits = [];            // Clear carried edits
+    this.powerUpActive = false;
+    this.powerUpAvailable = false;
+    this.nextOrderDelay = 5000;        // Reset order delay
+    this.conveyorSpeed = 0.5;          // Reset conveyor speed
+    this.recentComments = [];          // Clear recent comments
+    this.activeBubbles.clear();        // Clear active bubbles
+    this.stations = [];
   }
 
   preload() {
-    console.log('Level1Scene preload started');
-    try {
-      gameDebugger.info('Starting to load player animations');
-      // Load player animations
-      const directions = ['up', 'down', 'left', 'right'];
-      directions.forEach(direction => {
-        // Load all 6 frames for each animation
-        for (let i = 1; i <= 6; i++) {
-          // Load idle animations with proper spaces in filenames
-          const idleKey = `idle ${direction} ${i}`;
-          this.load.image(idleKey, `game/Sprite Images/idle ${direction} ${i}.png`)
-            .on('filecomplete', () => {
-              gameDebugger.info(`Loaded ${idleKey}`);
-            })
-            .on('loaderror', (key: string, _file: string, error: Error) => {
-              console.error(`Failed to load ${key}: ${error.message}`);
-              // Load fallback sprite if main sprite fails
-              this.load.image(idleKey, 'game/Sprite Images/fallback.png');
-            });
-          
-          // Load walk animations with proper spaces in filenames
-          const walkKey = `walk ${direction} ${i}`;
-          this.load.image(walkKey, `game/Sprite Images/walk ${direction} ${i}.png`)
-            .on('filecomplete', () => {
-              gameDebugger.info(`Loaded ${walkKey}`);
-            })
-            .on('loaderror', (key: string, _file: string, error: Error) => {
-              console.error(`Failed to load ${key}: ${error.message}`);
-              // Load fallback sprite if main sprite fails
-              this.load.image(walkKey, 'game/Sprite Images/fallback.png');
-            });
-        }
-      });
-
-      // Load background
-      this.load.image('background', 'game/Background/Background2.jpg')
-        .on('filecomplete', () => {
-          gameDebugger.info('Background loaded');
-        })
-        .on('loaderror', (_key: string, _file: string, error: Error) => {
-          console.error(`Failed to load background: ${error.message}`);
-        });
-        
-      // Load conveyor belt assets
-      this.load.image('conveyor-belt-tile', 'game/ConveyorBelt/conveyor-belt-tile.svg')
-        .on('filecomplete', () => {
-          gameDebugger.info('Conveyor belt tile loaded');
-        })
-        .on('loaderror', (_key: string, _file: string, error: Error) => {
-          console.error(`Failed to load conveyor belt tile: ${error.message}`);
-        });
-        
-      this.load.image('conveyor-arrow', 'game/ConveyorBelt/conveyor-arrow.svg')
-        .on('filecomplete', () => {
-          gameDebugger.info('Conveyor arrow loaded');
-        })
-        .on('loaderror', (_key: string, _file: string, error: Error) => {
-          console.error(`Failed to load conveyor arrow: ${error.message}`);
-        });
-
-      // Load power-up and cheat sounds
-      this.sound.add('powerup');
-      this.sound.add('powerdown');
-      
-      // Load Hamish and Kiril images
-      this.load.image('hamish', 'game/Hamish and Kiril/Hamish.png');
-      this.load.image('kiril', 'game/Hamish and Kiril/Kiril.png');
-      this.load.image('oelogo', 'game/Hamish and Kiril/OELogoHiRes.png');
-      
-      // Load power-up button images
-      this.load.image('button-idle', 'game/Button/button.png');
-      this.load.image('button-pressed', 'game/Button/button pressed.png');
-      this.load.image('button-active', 'game/Button/button-active.png');
-      this.load.image('button active-flash', 'game/Button/button active-flash.png');
-      this.load.image('button-flash', 'game/Button/button-flash.png');
-      this.load.image('button-flash2', 'game/Button/button-flash2.png');
-      
-      // Create a pixel texture for particles
-      this.textures.generate('pixel', {
-        data: ['1'],
-        pixelWidth: 2,
-        pixelHeight: 2
-      });
-      
-      gameDebugger.info('Level1Scene preload completed');
-    } catch (error) {
-      console.error('Error in preload:', error);
+    if (this.textures.exists('background')) return;
+    for (const direction of ['up', 'down', 'left', 'right']) {
+      for (let i = 1; i <= 6; i++) {
+        const idle = `idle ${direction} ${i}`;
+        const walk = `walk ${direction} ${i}`;
+        // The last two downward idle frames omit "down" in the asset directory.
+        const file = direction === 'down' && i > 4 ? `idle ${i}` : idle;
+        this.load.image(idle, `game/Sprite Images/${file}.png`);
+        this.load.image(walk, `game/Sprite Images/${walk}.png`);
+      }
     }
-  }
+    this.load.image('background', 'game/Background/Background2.webp');
+    this.load.image('conveyor-belt-tile', 'game/ConveyorBelt/conveyor-belt-tile.svg');
 
-  private createPlayerAnimations() {
-    try {
-      console.log('Creating player animations');
-      const directions = ['up', 'down', 'left', 'right'];
-      
-      // Clear any existing animations first
-      this.anims.getAnimationNames().forEach(key => {
-        if (key.startsWith('idle') || key.startsWith('walk')) {
-          this.anims.remove(key);
-          console.log(`Removed existing animation: ${key}`);
-        }
-      });
-      
-      // Log all available texture keys to verify they're loaded properly
-      const textureKeys = this.textures.getTextureKeys();
-      console.log(`Available textures (${textureKeys.length} total)`);
-      
-      // Log the first few textures to confirm they're named correctly
-      textureKeys.slice(0, 20).forEach(key => {
-        console.log(`- Texture: ${key}`);
-      });
-      
-      // We're no longer creating animations since we're manually cycling through textures
-      console.log('Using manual texture animation instead of Phaser animations');
-      
-    } catch (error) {
-      console.error('Error in animation setup:', error);
-    }
+    // Load Hamish and Kiril images
+    this.load.image('hamish', 'game/Hamish and Kiril/Hamish.png');
+    this.load.image('kiril', 'game/Hamish and Kiril/Kiril.png');
+    this.load.image('oelogo', 'game/Hamish and Kiril/OELogoHiRes.png');
+
+    // Load power-up button images
+    this.load.image('button-idle', 'game/Button/button.png');
+    this.load.image('button-pressed', 'game/Button/button pressed.png');
+    this.load.image('button-active', 'game/Button/button-active.png');
+    this.load.image('button active-flash', 'game/Button/button active-flash.png');
+    this.load.image('button-flash2', 'game/Button/button-flash2.png');
+
   }
 
   create() {
-    console.log('Level1Scene create called');
-    
-    // --- Reset critical counters at the start of create --- 
-    /* this.totalEditsApplied = 0;
-    this.lastUnlockedAtEditCount = 0;
-    console.log('[Level1Scene Create] Reset edit/unlock counters'); */
-    // --- End Reset --- 
-    
     try {
-      // Listen for input disabling events from outside the game (leaderboard, etc)
-      const handleInputDisabling = (event: Event) => {
-        const customEvent = event as CustomEvent;
-        if (customEvent && customEvent.detail) {
-          this.inputsDisabled = customEvent.detail.inputsDisabled;
-          console.log(`[Level1Scene] Game inputs ${this.inputsDisabled ? 'disabled' : 'enabled'}`);
-          
-          // If forceReset flag is set, make sure player movement is restored
-          if (customEvent.detail.forceReset && !this.inputsDisabled) {
-            console.log('[Level1Scene] Force resetting player controls');
-            // Ensure the player speed is properly set
-            this.playerSpeed = 8;
-            
-            // Ensure cursor keys will work
-            if (this.input && this.input.keyboard) {
-              this.cursors = this.input.keyboard.createCursorKeys();
-            }
-          }
-        }
-      };
-      
-      // Add the event listener
-      window.addEventListener('gameInputState', handleInputDisabling);
-      
-      // Store the listener so we can remove it in scene shutdown
-      this.events.on('shutdown', () => {
-        window.removeEventListener('gameInputState', handleInputDisabling);
-      });
-      
       // Define width and height for convenience
       const width = this.cameras.main.width;
       const height = this.cameras.main.height;
-      
-      gameDebugger.info('Level1Scene create method started');
-      
-      // Reset the state when starting a new game
-      if (!localStorage.getItem('oe-game-reset-done')) {
-        stationTracker.resetStations();
-        localStorage.setItem('oe-game-reset-done', 'true');
-        console.log('[Level1Scene] Forced reset of stations on game start');
-      }
-      
-      // Initialize the station tracker
-      stationTracker.initializeStations();
-      console.log('Initialized stationTracker in Level1Scene');
-      
-      // Force background music to play when scene is created
-      try {
-        gameDebugger.info('Level1Scene: Dispatching forcePlayMusic event');
-        const musicEvent = new CustomEvent('forcePlayMusic', { 
-          detail: { source: 'level1SceneCreate' } 
-        });
-        window.dispatchEvent(musicEvent);
-      } catch (err) {
-        gameDebugger.error('Error dispatching forcePlayMusic event:', err);
-      }
     
       // Calculate screen width threshold for comments (1/3 of the screen width)
       this.screenWidthThreshold = width / 3;
@@ -453,7 +168,6 @@ export class Level1Scene extends Phaser.Scene {
         console.warn('Background texture not loaded, using fallback color');
         this.cameras.main.setBackgroundColor('#1a202c');
       }
-
       // Create full-width conveyor belt
       const conveyorWidth = width * 0.95;
       const conveyorX = width * 0.5;
@@ -462,27 +176,15 @@ export class Level1Scene extends Phaser.Scene {
       // Create the conveyor belt using the tileable texture
       if (this.textures.exists('conveyor-belt-tile')) {
         // Create a tiled sprite for the conveyor belt
-        this.conveyorBelt = this.add.tileSprite(conveyorX, conveyorY, conveyorWidth, 40, 'conveyor-belt-tile') as any;
+        this.conveyorBelt = this.add.tileSprite(conveyorX, conveyorY, conveyorWidth, 40, 'conveyor-belt-tile');
         this.conveyorBelt.setDepth(5);
-        
-        // Store the conveyor belt bounds for collision detection
-        this.conveyorBounds = {
-          top: conveyorY - 20,    // Top of conveyor
-          bottom: conveyorY + 20, // Bottom of conveyor
-          left: conveyorX - conveyorWidth/2,   // Left edge
-          right: conveyorX + conveyorWidth/2   // Right edge
-        };
+
       } else {
         // Fallback to the original rectangle implementation
         console.warn('Conveyor belt texture not loaded, using fallback rectangle');
         this.conveyorBelt = this.add.rectangle(conveyorX, conveyorY, conveyorWidth, 40, 0x444444)
           .setStrokeStyle(2, 0x666666);
       }
-      
-      this.createConveyorArrows(conveyorWidth, conveyorX, conveyorY);
-
-      // Create player animations first
-      this.createPlayerAnimations();
 
       // Create player sprite after ensuring textures exist
       if (this.textures.exists('idle down 1')) {
@@ -501,31 +203,28 @@ export class Level1Scene extends Phaser.Scene {
         
         console.log(`Initial sprite texture set to: idle down 1`);
         
-        // Play idle animation
-        this.player.anims.play(`idle-${this.lastDirection}`);
       } else {
         console.error('Player sprite texture "idle down 1" not loaded');
-        // Create a fallback rectangle for the player
-        this.player = this.add.rectangle(width * 0.5, height * 0.5, 32, 32, 0xff0000) as unknown as Phaser.GameObjects.Sprite;
+        this.player = this.add.sprite(width * 0.5, height * 0.5, '__MISSING');
         this.player.setScale(4.0); // Increase fallback player size too
         this.player.setDepth(20); // Set consistent depth
       }
-
       // Create stations before UI elements
       this.createStations();
-
       // Set up input
-      this.cursors = this.input.keyboard.createCursorKeys();
-      this.spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
-      this.dKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D);
-      this.cKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.C);
-      this.fKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F); // Initialize f key
-      this.lKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.L); // Initialize l key
-      this.lastSpaceState = false;
+      const keyboard = this.input.keyboard;
+      if (!keyboard) throw new Error('Keyboard plugin unavailable');
+      this.cursors = keyboard.createCursorKeys();
+      this.spaceKey = this.cursors.space;
+      if (import.meta.env.DEV) {
+        this.dKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D);
+        this.cKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.C);
+        this.fKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F);
+        this.lKey = keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.L);
+      }
       
       // Create UI elements
       this.createUI(width, height);
-
       // Start order generation
       this.orderGenerationTimer = this.time.addEvent({
         delay: this.nextOrderDelay,
@@ -533,7 +232,6 @@ export class Level1Scene extends Phaser.Scene {
         callbackScope: this,
         loop: true
       });
-
       console.log('Level1Scene create completed');
       
       // Verify that all unlocked stations are visible
@@ -598,7 +296,6 @@ export class Level1Scene extends Phaser.Scene {
       nail1, nail2, nail3, nail4, 
       this.scoreText
     ]);
-
     // Create wooden sign container for lives
     const livesContainer = this.add.container(80, 16);
     livesContainer.setDepth(100);
@@ -646,14 +343,6 @@ export class Level1Scene extends Phaser.Scene {
     
     // Initialize lives display
     this.updateLivesDisplay();
-
-    this.powerUpText = this.add.text(width * 0.5, 50, '', {
-      fontSize: '24px',
-      color: '#00ff00',
-      stroke: '#000000',
-      strokeThickness: 3
-    }).setOrigin(0.5).setVisible(false);
-
     // Create a container for the station unlock notification
     this.stationUnlockContainer = this.add.container(width * 0.5, height * 0.4);
     this.stationUnlockContainer.setVisible(false);
@@ -696,7 +385,6 @@ export class Level1Scene extends Phaser.Scene {
       rightCap,
       this.stationUnlockText
     ]);
-
     // Create power-up button (positioned to the right side of the screen)
     const buttonX = width * 0.76; // 76% from the left (removed the +100px)
     const buttonY = height * 0.52 + 50; // 52% from the top + 50px down
@@ -751,10 +439,7 @@ export class Level1Scene extends Phaser.Scene {
     // Add button click handlers
     this.powerUpButtonSprite.on('pointerdown', this.handlePowerUpButtonClick, this);
   }
-  private createConveyorArrows(width: number, centerX: number, centerY: number) {
-    // Simply return without creating any arrows
-    return;
-  }
+
   private createStations() {
     const stationTypes = ['address', 'quantity', 'discount', 'product', 'invoice', 'cancel'];
     
@@ -765,11 +450,9 @@ export class Level1Scene extends Phaser.Scene {
     // Calculate starting X position to center all stations
     const startX = (this.cameras.main.width - totalWidth) / 2;
     const y = this.cameras.main.height * 0.2 + 20; // Move stations down by 20px
-
     // Define consistent size for all stations
     const tableSize = 120; // Size of the table
     const iconScale = 1.2; // Make emoji slightly larger
-
     stationTypes.forEach((type, index) => {
       const stationX = startX + (index * spacing);
       const station: Station = {
@@ -777,9 +460,8 @@ export class Level1Scene extends Phaser.Scene {
         container: this.add.container(stationX, y),
         isUnlocked: index === 0, // Only first station starts unlocked
         bounds: null,
-        sign: null // Initialize sign property
+        sign: this.createStationSign(stationX, y, type),
       };
-
       // Create table top with a nicer appearance - will be the same for all stations
       // 1. Create the main tabletop with rounded corners and a light wood color
       const tableTop = this.add.rectangle(0, 0, tableSize, tableSize, 0xDEB887)
@@ -797,7 +479,6 @@ export class Level1Scene extends Phaser.Scene {
       const tableShadow = this.add.rectangle(4, 4, tableSize, tableSize, 0x000000)
         .setOrigin(0.5)
         .setAlpha(0.2);
-
       // Create the station icon (emoji) with enhanced visibility
       const icon = this.add.text(0, 0, this.getStationIcon(type), {
         fontSize: '48px',
@@ -806,7 +487,6 @@ export class Level1Scene extends Phaser.Scene {
         strokeThickness: 3,
         shadow: { offsetX: 2, offsetY: 2, color: '#000000', blur: 5, stroke: true, fill: true }
       }).setOrigin(0.5).setScale(iconScale);
-
       // Add everything to the container - order matters for layering
       station.container.add([tableShadow, tableTop, tableEdge, icon]);
       
@@ -819,7 +499,7 @@ export class Level1Scene extends Phaser.Scene {
       );
       
       // Create and add the station sign
-      const sign = this.createStationSign(stationX, y, type);
+      const sign = station.sign;
       
       // Set locked stations to be completely invisible (alpha 0 and visible false)
       if (!station.isUnlocked) {
@@ -837,10 +517,6 @@ export class Level1Scene extends Phaser.Scene {
         sign.setActive(true);
         console.log(`First station (${type}) initialized as visible`);
       }
-      
-      // Store the sign in the station object for later reference
-      station.sign = sign;
-
       this.stations.push(station);
     });
     
@@ -886,20 +562,6 @@ export class Level1Scene extends Phaser.Scene {
   update(time: number, delta: number) {
     try {
       
-      // Skip input handling if inputs are disabled by leaderboard or other UI elements
-      if (this.inputsDisabled) {
-        // Still update non-input related things like order positions, etc.
-        this.updateOrderPositions(delta);
-        this.updateButtonFlashing(delta);
-        this.updateCircularText(delta);
-        if (this.powerUpActive) {
-          this.updatePowerUp(delta);
-        }
-        return;
-      }
-      
-      // Input handling only happens when inputs are not disabled
-      
       // Ensure player speed is always correct
       if (this.playerSpeed !== 8) {
         console.log('[Level1Scene] Correcting player speed from', this.playerSpeed, 'to 8');
@@ -910,13 +572,11 @@ export class Level1Scene extends Phaser.Scene {
       const nearStation = this.isNearStation();
       
       if (!this.player) return;
-
       // Add check for cursors
       if (!this.cursors) {
         console.error('Cursors not initialized in update method');
         return;
       }
-
       // Process power-up status
       if (this.powerUpActive) {
         this.updatePowerUp(delta);
@@ -928,19 +588,11 @@ export class Level1Scene extends Phaser.Scene {
         this.conveyorBelt.tilePositionX -= this.conveyorSpeed; // Adjust speed as needed
       }
       
-      // Activate power-up after 10 edits
-      if (!this.powerUpAvailable && !this.powerUpActive && this.manualOrdersCompleted >= 10) {
-        console.log(`Power-up now available after ${this.manualOrdersCompleted} manual orders completed`);
-        this.powerUpAvailable = true;
-        this.setButtonColor(0x00ff00);
-      }
-      
       // Process player movement
       let isMoving = false;
       let direction = this.lastDirection;
       
       // Save the previous player position before any movement
-      const prevX = this.player.x;
       const prevY = this.player.y;
       
       // Create a buffer zone around the conveyor belt
@@ -951,23 +603,22 @@ export class Level1Scene extends Phaser.Scene {
       // But don't allow movement onto the conveyor belt
       let newX = this.player.x;
       let newY = this.player.y;
-      let movementBlocked = false;
-      
-      if (this.cursors.left.isDown) {
+
+      if (this.cursors.left.isDown || held.has('left')) {
         newX -= this.playerSpeed;
         direction = 'left';
         isMoving = true;
-      } else if (this.cursors.right.isDown) {
+      } else if (this.cursors.right.isDown || held.has('right')) {
         newX += this.playerSpeed;
         direction = 'right';
         isMoving = true;
       }
       
-      if (this.cursors.up.isDown) {
+      if (this.cursors.up.isDown || held.has('up')) {
         newY -= this.playerSpeed;
         direction = 'up';
         isMoving = true;
-      } else if (this.cursors.down.isDown) {
+      } else if (this.cursors.down.isDown || held.has('down')) {
         newY += this.playerSpeed; 
         direction = 'down';
         isMoving = true;
@@ -980,11 +631,9 @@ export class Level1Scene extends Phaser.Scene {
       if (futurePlayerY <= conveyorBufferTop && futurePlayerY >= prevY && prevY > conveyorBufferTop) {
         // Player trying to move up onto conveyor belt - block it
         newY = conveyorBufferTop + 1; // Keep them just below the buffer
-        movementBlocked = true;
       } else if (futurePlayerY >= conveyorBufferBottom && futurePlayerY <= prevY && prevY < conveyorBufferBottom) {
         // Player trying to move down onto conveyor belt - block it
         newY = conveyorBufferBottom - 1; // Keep them just above the buffer
-        movementBlocked = true;
       }
       
       // If the player is already within the forbidden zone, push them out
@@ -995,7 +644,6 @@ export class Level1Scene extends Phaser.Scene {
         } else {
           newY = conveyorBufferBottom - 1; // Put them just above the bottom buffer
         }
-        movementBlocked = true;
       }
       
       // Update player position
@@ -1007,36 +655,21 @@ export class Level1Scene extends Phaser.Scene {
       if (this.player.x > this.cameras.main.width - 30) this.player.x = this.cameras.main.width - 30;
       if (this.player.y < 30) this.player.y = 30;
       if (this.player.y > this.cameras.main.height - 30) this.player.y = this.cameras.main.height - 30;
-
-      // Create precise player bounds for collision detection
-      const playerBounds = new Phaser.Geom.Rectangle(
-        this.player.x - 14,
-        this.player.y - 14,
-        28,
-        28
-      );
-
-      // Check collisions with stations - REMOVED to allow walking over stations
-      
       // Update animation based on direction and movement
       if (direction !== this.lastDirection || (this.lastMoving !== isMoving)) {
         this.lastDirection = direction;
         this.lastMoving = isMoving;
       }
-
       // Update player animation manually
       this.updatePlayerAnimation(time, delta);
-
       // Update current carrying edit position
       if (this.carriedEdits.length > 0) {
         this.updateCarriedEditsPosition();
       }
-
       // Handle conveyor belt movement for orders
-      this.updateOrderPositions(delta);
-
+      this.updateOrderPositions();
       // Handle space bar for edit actions
-      if (Phaser.Input.Keyboard.JustDown(this.spaceKey)) {
+      if (consumeEdit() || Phaser.Input.Keyboard.JustDown(this.spaceKey)) {
         console.log("Spacebar pressed. Near station:", nearStation?.type);
         console.log("Current carried edits:", this.carriedEdits.length);
         
@@ -1055,7 +688,7 @@ export class Level1Scene extends Phaser.Scene {
         else if (this.isNearPowerUpSwitch()) {
           console.log("Near power switch");
           // Near power-up switch, activate it
-          this.activatePowerUpSwitch();
+          this.handlePowerUpButtonClick();
         }
         // Otherwise, if we have edits, discard the first one
         else if (this.carriedEdits.length > 0) {
@@ -1074,12 +707,12 @@ export class Level1Scene extends Phaser.Scene {
       // Update circular text animation if it exists
       this.updateCircularText(delta);
       
+      if (!import.meta.env.DEV) return;
       // Check for 'd' key to activate powerup (cheat)
       if (Phaser.Input.Keyboard.JustDown(this.dKey)) {
         console.log('Cheat code activated: Power-Up!');
         this.activatePowerUpCheat();
       }
-
       // Check for 'c' key to activate powerup cheat
       if (Phaser.Input.Keyboard.JustDown(this.cKey)) {
         console.log('Cheat code activated: Power-Up!');
@@ -1159,7 +792,7 @@ export class Level1Scene extends Phaser.Scene {
     return Phaser.Geom.Rectangle.Overlaps(playerFeetBounds, buttonBounds);
   }
 
-  private updatePlayerAnimation(time: number, delta: number) {
+  private updatePlayerAnimation(_time: number, delta: number) {
     if (!this.player) return;
     
     // Add time to the animation timer
@@ -1182,10 +815,8 @@ export class Level1Scene extends Phaser.Scene {
       // Set the texture based on the current frame
       const textureKey = `${prefix} ${this.lastDirection} ${this.currentAnimationFrame}`;
       
-      
       if (this.textures.exists(textureKey)) {
         this.player.setTexture(textureKey);
-        console.log(`Manual animation: ${textureKey}`);
       } else {
         console.warn(`Texture not found: ${textureKey}, using fallback`);
         // Fall back to frame 1
@@ -1308,6 +939,7 @@ export class Level1Scene extends Phaser.Scene {
     // Find the station icon (it's the last element in the container)
     const components = container.list;
     const icon = components[components.length - 1];
+    if (!(icon instanceof Phaser.GameObjects.Text)) return;
     
     // Create unique animations based on station type
     switch (station.type) {
@@ -1422,21 +1054,6 @@ export class Level1Scene extends Phaser.Scene {
     });
   }
 
-  private discardEdits() {
-    if (this.carriedEdits.length === 0) return;
-    
-    // Create a quick fade-out effect
-    this.tweens.add({
-      targets: this.carriedEdits.map(edit => edit.icon),
-      alpha: 0,
-      duration: 300,
-      onComplete: () => {
-        this.carriedEdits.forEach(edit => edit.icon.destroy());
-        this.carriedEdits = [];
-      }
-    });
-  }
-
   private tryApplyEditsToOrder(): boolean {
     if (this.carriedEdits.length === 0) return false;
     
@@ -1498,11 +1115,7 @@ export class Level1Scene extends Phaser.Scene {
       // Unlock the first song after 2 edits
       if (this.totalEditsApplied === 2) {
         console.log('Unlocking first song after 2 edits');
-        import('../utils/stationTracker').then(({ stationTracker }) => {
-          stationTracker.unlockStation('first_song');
-        }).catch(err => {
-          console.error('Failed to import stationTracker:', err);
-        });
+        stationTracker.unlockStation('first_song');
       }
       
       // Check if we should unlock a new station (every 5 edits)
@@ -1565,6 +1178,7 @@ export class Level1Scene extends Phaser.Scene {
     if (this.carriedEdits.length === 0) return;
     
     const editToRemove = this.carriedEdits.shift();
+    if (!editToRemove) return;
     
     // Create a quick fade-out effect
     this.tweens.add({
@@ -1728,73 +1342,8 @@ export class Level1Scene extends Phaser.Scene {
     // Clean up any active timers
     this.orderGenerationTimer?.remove();
     
-    // Stop music playback when game is over
-    try {
-      // Create and dispatch a custom event to stop music
-      const stopMusicEvent = new CustomEvent('stopMusic', {
-        detail: { source: 'gameOver' }
-      });
-      window.dispatchEvent(stopMusicEvent);
-      console.log('Game over - music stop event dispatched');
-    } catch (error) {
-      console.error('Error stopping music on game over:', error);
-    }
-    
     // Transition to the GameOverScene with the final score
     this.scene.start('GameOverScene', { score: this.score });
-  }
-
-  private reset() {
-    console.log('Resetting Level1Scene');
-    
-    // Reset game state
-    this.orders = [];
-    this.score = 0;
-    this.lives = 3;
-    this.ordersCompleted = 0;
-    this.totalEditsApplied = 0;
-    this.manualOrdersCompleted = 0;
-    this.failedOrders = 0;
-    this.carriedEdits = [];
-    
-    // Reset difficulty settings
-    this.orderSpeedMultiplier = 1.0;
-    this.conveyorSpeed = 0.5;
-    this.nextOrderDelay = 5000;
-    
-    // Reset powerups
-    this.powerUpActive = false;
-    this.powerUpTimer = 0;
-    this.powerUpAvailable = false;
-    
-    // Hide the power-up ready text when game is reset
-    if (this.powerUpReadyText) {
-      this.powerUpReadyText.setVisible(false);
-    }
-    
-    // Reset station unlocking
-    this.lastUnlockedAtEditCount = 0;
-    
-    // Clean up all existing containers except the lives container
-    // This is important for proper recreation of all game elements
-    this.children.getAll().forEach(child => {
-      // Keep the lives container
-      if (child instanceof Phaser.GameObjects.Container && child !== this.livesContainer) {
-        child.destroy();
-      }
-    });
-    
-    // Reset the station tracker in localStorage
-    console.log('Resetting station tracker in localStorage');
-    stationTracker.resetStations();
-    
-    // IMPORTANT: Clear the existing stations array to force complete recreation
-    this.stations = [];
-    
-    // Recreate the stations from scratch - this simulates what happens on page refresh
-    this.createStations();
-    
-    console.log('Level1Scene reset completed');
   }
 
   private completeOrder(order: Order) {
@@ -1861,9 +1410,8 @@ export class Level1Scene extends Phaser.Scene {
       this.makePowerUpAvailable();
     }
   }
-
   // Update the order positions function to show comments
-  private updateOrderPositions(delta: number) {
+  private updateOrderPositions() {
     // Move orders along conveyor belt
     for (let i = this.orders.length - 1; i >= 0; i--) {
       const order = this.orders[i];
@@ -1954,6 +1502,7 @@ export class Level1Scene extends Phaser.Scene {
             // If all lives are gone, it's game over
             if (this.lives <= 0) {
               this.gameOver();
+              return;
             }
           } else if (order.isComplete) {
             // Completed order - just animate a heart emoji floating away
@@ -1987,9 +1536,7 @@ export class Level1Scene extends Phaser.Scene {
       }
     }
   }
-
   // Power-up methods
-
   private deactivatePowerUp() {
     console.log('Deactivating power-up');
     
@@ -2057,101 +1604,6 @@ export class Level1Scene extends Phaser.Scene {
           this.oeLogoSprite = null;
         }
       });
-    }
-  }
-
-  private activatePowerUpSwitch() {
-    if (!this.powerUpAvailable || this.powerUpActive) return;
-    
-    console.log('Activating Power-Up!');
-    
-    try {
-      // Set button state
-      this.powerUpActive = true;
-      this.powerUpAvailable = false;
-      this.powerUpTimer = this.powerUpDuration; // 30 seconds of power-up time
-      
-      // Visual feedback
-      this.setButtonColor(0x0000ff); // Blue for active
-      
-      // Show countdown
-      this.powerUpCountdownText.setText('30s');
-      
-      // Show Hamish and Kiril images
-      const width = this.cameras.main.width;
-      const height = this.cameras.main.height;
-      
-      // Create Hamish sprite at bottom right (off-screen)
-      this.hamishSprite = this.add.sprite(width + 100, height, 'hamish');
-      this.hamishSprite.setScale(0.25); // Make it smaller
-      this.hamishSprite.setOrigin(1, 1); // Bottom right corner
-      this.hamishSprite.setDepth(100); // Set high depth to be in foreground
-      
-      // Create Kiril sprite at bottom left (off-screen)
-      this.kirilSprite = this.add.sprite(-100, height, 'kiril');
-      this.kirilSprite.setScale(0.225); // 10% smaller than Hamish
-      this.kirilSprite.setOrigin(0, 1); // Bottom left corner
-      this.kirilSprite.setDepth(100); // Set high depth to be in foreground
-      
-      // Add OELogo in the middle
-      const centerX = width / 2;
-      
-      // Create the logo sprite (starts below the screen)
-      this.oeLogoSprite = this.add.sprite(centerX, height + 100, 'oelogo');
-      this.oeLogoSprite.setScale(0.9); // 300% bigger than before (was 0.3)
-      this.oeLogoSprite.setOrigin(0.5, 0.5);
-      this.oeLogoSprite.setDepth(99); // Just behind Hamish and Kiril
-      
-      // First tween: Slide up from below
-      this.tweens.add({
-        targets: this.oeLogoSprite,
-        y: height - 200, // Position it higher to be clearly visible
-        duration: 800,
-        ease: 'Back.out',
-        onComplete: () => {
-          // Start bouncing animation after sliding up
-          this.startLogoBouncingAnimation();
-        }
-      });
-      
-      // Play activation sound
-      if (this.sound && this.sound.add) {
-        try {
-          const activateSound = this.sound.add('powerup', { volume: 0.7 });
-          activateSound.play();
-        } catch (error) {
-          console.error('Could not play power-up sound:', error);
-        }
-      }
-      
-      // Animate the lever being pulled
-      this.tweens.add({
-        targets: this.powerUpLever,
-        y: 10, // Move lever down
-        angle: 45, // Rotate lever
-        duration: 300,
-        ease: 'Bounce.Out'
-      });
-      
-      // Animate Hamish and Kiril sliding in
-      this.tweens.add({
-        targets: this.hamishSprite,
-        x: width,
-        duration: 500,
-        ease: 'Back.out'
-      });
-      
-      this.tweens.add({
-        targets: this.kirilSprite,
-        x: 0,
-        duration: 500,
-        ease: 'Back.out'
-      });
-    } catch (error) {
-      console.error('Error in activatePowerUpSwitch:', error);
-      // Reset state in case of error
-      this.powerUpActive = false;
-      this.powerUpAvailable = true;
     }
   }
   
@@ -2315,19 +1767,6 @@ export class Level1Scene extends Phaser.Scene {
     this.carriedEdits.forEach(edit => edit.icon.setDepth(100));
   }
 
-  private checkMissedOrders(delta: number) {
-    // Check if any orders have gone off-screen
-    for (let i = this.orders.length - 1; i >= 0; i--) {
-      const order = this.orders[i];
-      
-      // Check if order has gone off-screen
-      if (order.x > this.cameras.main.width + 50) {
-        // Remove the order
-        this.removeOrder(i);
-      }
-    }
-  }
-
   private checkPlayerOnButton() {
     if (!this.player || !this.powerUpButtonSprite) return;
     
@@ -2467,8 +1906,8 @@ export class Level1Scene extends Phaser.Scene {
     // Set power-up to active
     this.powerUpActive = true;
     this.powerUpAvailable = false;
-    this.powerUpTimer = 30000; // Extend power-up duration to 30 seconds (30000ms)
-    this.powerUpFlashTimer = 0;
+    this.powerUpTimer = this.powerUpDuration; // Extend power-up duration to 30 seconds (30000ms)
+    this.buttonFlashTimer = 0;
     
     // Hide the "POWER UP READY" text when activated
     if (this.powerUpReadyText) {
@@ -2673,7 +2112,7 @@ export class Level1Scene extends Phaser.Scene {
       console.log(`Available unique station types: ${uniqueStationTypes.join(', ')}`);
       
       // Fisher-Yates shuffle algorithm for true randomness
-      function fisherYatesShuffle(array: any[]): any[] {
+      function fisherYatesShuffle(array: string[]): string[] {
         const shuffled = [...array];
         for (let i = shuffled.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
@@ -2767,7 +2206,6 @@ export class Level1Scene extends Phaser.Scene {
           }
         } else if (numEdits <= 6) {
           // Grid layout for 4-6 edits
-          const itemsPerRow = numEdits <= 4 ? 2 : 3; // For 5-6 edits, use 3 items in top row
           const horizontalSpacing = 40;
           const verticalSpacing = 40;
           
@@ -2857,9 +2295,7 @@ export class Level1Scene extends Phaser.Scene {
       console.error('Error generating order:', error);
     }
   }
-
   // Power-up methods
-
   private unlockNextStation() {
     // Check how many stations are currently unlocked
     const unlockedCount = this.stations.filter(station => station.isUnlocked).length;
@@ -2887,39 +2323,7 @@ export class Level1Scene extends Phaser.Scene {
     // Force immediate display update
     this.verifyStationVisibility();
     
-    // Update the station tracker to unlock the corresponding music track
-    // Add logs and error handling
-    try {
-      console.log(`Calling stationTracker.unlockStation with type: ${nextStation.type}`);
-      
-      // First unlock attempt
-      stationTracker.unlockStation(nextStation.type);
-      
-      // Update localStorage directly as a backup
-      try {
-        const stationsJSON = localStorage.getItem('oe-game-unlocked-stations');
-        if (stationsJSON) {
-          const stations = JSON.parse(stationsJSON);
-          stations[nextStation.type] = true;
-          localStorage.setItem('oe-game-unlocked-stations', JSON.stringify(stations));
-          console.log(`Direct localStorage update for ${nextStation.type}`);
-        }
-      } catch (e) {
-        console.error('Error updating localStorage directly:', e);
-      }
-      
-      // Trigger again after a short delay
-      setTimeout(() => {
-        console.log(`Re-triggering unlock for ${nextStation.type}`);
-        stationTracker.unlockStation(nextStation.type);
-      }, 100);
-      
-    } catch (error) {
-      console.error(`Error updating station tracker for ${nextStation.type}:`, error);
-    }
-    
-    // Debug station status
-    this.debugStationStatus();
+    stationTracker.unlockStation(nextStation.type);
     
     // Make sure the station is visible and animate it
     if (nextStation.container) {
@@ -2994,7 +2398,6 @@ export class Level1Scene extends Phaser.Scene {
       this.verifyStationVisibility();
     });
   }
-
   // Helper to set button texture while maintaining scale
   private setButtonTexture(textureName: string) {
     if (!this.powerUpButtonSprite) return;
@@ -3041,6 +2444,7 @@ export class Level1Scene extends Phaser.Scene {
       return;
     }
     
+    this.powerUpAvailable = false;
     // Show the "Activate Order Editing" notification
     this.showActivationNotification();
     
@@ -3082,93 +2486,6 @@ export class Level1Scene extends Phaser.Scene {
       ease: 'Sine.Out',
       onComplete: () => notification.destroy()
     });
-  }
-
-  private handlePlayerMovement(delta: number) {
-    if (!this.player || !this.cursors) return;
-    
-    let isMoving = false;
-    let direction = this.lastDirection;
-
-    // Only check if near station for spacebar interactions, not to restrict movement
-    const nearStation = this.isNearStation();
-    
-    // Save the previous player position before any movement
-    const prevX = this.player.x;
-    const prevY = this.player.y;
-    
-    // Create a buffer zone around the conveyor belt
-    const conveyorBufferTop = this.conveyorBelt.y - 90; // Significantly increased buffer to keep player's shadow from touching
-    const conveyorBufferBottom = this.conveyorBelt.y + 20; // 20px buffer below conveyor
-    
-    // Check for movement keys and update player position
-    // But don't allow movement onto the conveyor belt
-    let newX = this.player.x;
-    let newY = this.player.y;
-    let movementBlocked = false;
-    
-    if (this.cursors.left?.isDown) {
-      newX -= this.playerSpeed;
-      direction = 'left';
-      isMoving = true;
-    } else if (this.cursors.right.isDown) {
-      newX += this.playerSpeed;
-      direction = 'right';
-      isMoving = true;
-    }
-    
-    if (this.cursors.up.isDown) {
-      newY -= this.playerSpeed;
-      direction = 'up';
-      isMoving = true;
-    } else if (this.cursors.down.isDown) {
-      newY += this.playerSpeed; 
-      direction = 'down';
-      isMoving = true;
-    }
-    
-    // Check if the player's new position would put them on the conveyor belt
-    const futurePlayerY = newY;
-    
-    // Block movement if player would cross the conveyor buffer zone
-    if (futurePlayerY <= conveyorBufferTop && futurePlayerY >= prevY && prevY > conveyorBufferTop) {
-      // Player trying to move up onto conveyor belt - block it
-      newY = conveyorBufferTop + 1; // Keep them just below the buffer
-      movementBlocked = true;
-    } else if (futurePlayerY >= conveyorBufferBottom && futurePlayerY <= prevY && prevY < conveyorBufferBottom) {
-      // Player trying to move down onto conveyor belt - block it
-      newY = conveyorBufferBottom - 1; // Keep them just above the buffer
-      movementBlocked = true;
-    }
-    
-    // If the player is already within the forbidden zone, push them out
-    if (futurePlayerY > conveyorBufferTop && futurePlayerY < conveyorBufferBottom) {
-      // Determine which side they're closer to
-      if (Math.abs(futurePlayerY - conveyorBufferTop) < Math.abs(futurePlayerY - conveyorBufferBottom)) {
-        newY = conveyorBufferTop + 1; // Put them just below the top buffer
-      } else {
-        newY = conveyorBufferBottom - 1; // Put them just above the bottom buffer
-      }
-      movementBlocked = true;
-    }
-    
-    // Update player position
-    this.player.x = newX;
-    this.player.y = newY;
-    
-    // Keep player within bounds
-    if (this.player.x < 30) this.player.x = 30;
-    if (this.player.x > this.cameras.main.width - 30) this.player.x = this.cameras.main.width - 30;
-    if (this.player.y < 30) this.player.y = 30;
-    if (this.player.y > this.cameras.main.height - 30) this.player.y = this.cameras.main.height - 30;
-
-    // Check collisions with stations - REMOVED to allow walking over stations
-    
-    // Update tracking of last direction and movement state
-    if (direction !== this.lastDirection || (this.lastMoving !== isMoving)) {
-      this.lastDirection = direction;
-      this.lastMoving = isMoving;
-    }
   }
 
   private verifyStationVisibility() {
@@ -3240,24 +2557,6 @@ export class Level1Scene extends Phaser.Scene {
     }));
     console.log('Station visibility verification complete:', visibilityStatus);
   }
-
-  private checkForUnlock() {
-    // Check if we've met the threshold for unlocking a new station
-    const unlockedCount = this.stations.filter(station => station.isUnlocked).length;
-    
-    // If we already have all stations unlocked, no need to check
-    if (unlockedCount >= this.stations.length) {
-      return;
-    }
-    
-    // If we've passed the threshold for the next unlock
-    if (this.totalEditsApplied >= this.lastUnlockedAtEditCount + 5) {
-      console.log('Threshold met to unlock next station: ${this.totalEditsApplied} edits applied');
-      
-      this.unlockNextStation();
-    }
-  }
-
   // Helper function to create a pixel art style sign
   private createStationSign(x: number, y: number, type: string): Phaser.GameObjects.Container {
     // Create a container for the sign - position higher above the station to create more space
@@ -3316,7 +2615,6 @@ export class Level1Scene extends Phaser.Scene {
     
     return signContainer;
   }
-
   // Cheat function to unlock all stations
   private unlockAllStationsCheat() {
     // Unlock all stations
@@ -3363,7 +2661,6 @@ export class Level1Scene extends Phaser.Scene {
       this.verifyStationVisibility();
     });
   }
-
   /**
    * Shows a comment for an order based on its edit type requirements
    */
@@ -3379,7 +2676,6 @@ export class Level1Scene extends Phaser.Scene {
     // For normal orders, pick a comment related to one of its required edits
     this.showRegularComment(order);
   }
-
   /**
    * Shows a regular comment for an order
    */
@@ -3407,7 +2703,6 @@ export class Level1Scene extends Phaser.Scene {
       this.createSpeechBubble(order, comment.text);
     }
   }
-
   /**
    * Shows a power-up related comment for an order
    */
@@ -3459,7 +2754,6 @@ export class Level1Scene extends Phaser.Scene {
     
     this.createSpeechBubble(order, commentText);
   }
-
   /**
    * Gets a random edit type from the order's requirements
    */
@@ -3470,7 +2764,6 @@ export class Level1Scene extends Phaser.Scene {
     const randomIndex = Math.floor(Math.random() * editTypes.length);
     return editTypes[randomIndex];
   }
-
   /**
    * Adds a comment to the recent comments list and removes oldest if needed
    */
@@ -3483,7 +2776,6 @@ export class Level1Scene extends Phaser.Scene {
       this.recentComments.shift(); // Remove oldest comment
     }
   }
-
   /**
    * Creates a speech bubble for an order
    */
@@ -3552,21 +2844,6 @@ export class Level1Scene extends Phaser.Scene {
     this.score = Math.max(0, this.score + points);
     this.scoreText.setText(`Score: ${this.score}`);
   }
-
-  // Debug utility to print station unlock status
-  private debugStationStatus() {
-    console.log('==== Station Unlock Status ====');
-    this.stations.forEach(station => {
-      console.log(`${station.type}: ${station.isUnlocked ? 'UNLOCKED' : 'LOCKED'}`);
-    });
-    console.log('============================');
-    
-    // Also log the tracker status
-    console.log('==== Station Tracker Status ====');
-    stationTracker.logUnlockedStations();
-    console.log('============================');
-  }
-
   // Special debug function to manually update tracker based on current game state
   private syncTrackerWithGameState() {
     console.log('Syncing tracker with game state...');
@@ -3584,7 +2861,7 @@ export class Level1Scene extends Phaser.Scene {
     container.setDepth(11);
     
     // Use shorter text
-    const displayText = 'Order Editing Power';
+    const displayText = text;
     const characters = displayText.split('');
     
     // Calculate angle step - distribute only around 80% of the circle to create a gap
@@ -3624,8 +2901,7 @@ export class Level1Scene extends Phaser.Scene {
       
       // Get all text objects in the container
       const textObjects = this.powerUpCircularText.getAll();
-      const displayText = 'Order Editing Power';
-      const characters = displayText.length;
+      const characters = textObjects.length;
       
       // Calculate angle step with the gap - to match creation logic
       const angleStep = (Math.PI * 1.6) / characters;
@@ -3651,7 +2927,6 @@ export class Level1Scene extends Phaser.Scene {
       });
     }
   }
-
   // Cheat to reduce lives to one
   private reduceToOneLifeCheat() {
     // Only reduce lives if we have more than one

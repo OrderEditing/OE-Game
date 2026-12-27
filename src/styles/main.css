@@ -17,22 +17,6 @@ body {
   line-height: 1.5;
 }
 
-/* Pixel font for game elements */
-@font-face {
-  font-family: 'pixelmix';
-  src: url('/fonts/pixelmix.woff2') format('woff2'),
-       url('/fonts/pixelmix.woff') format('woff');
-  font-weight: normal;
-  font-style: normal;
-  font-display: swap;
-}
-
-.font-pixel,
-.arcade-font {
-  font-family: 'pixelmix', monospace;
-  letter-spacing: 1px;
-}
-
 /* Button styles */
 button {
   cursor: pointer;
